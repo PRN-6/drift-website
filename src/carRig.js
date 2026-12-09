@@ -6,9 +6,9 @@ import * as THREE from "three";
 function findNode(root, targetName) {
   let found = root.getObjectByName(targetName);
   if (found) return found;
-  const normalized = targetName.replace(/[:.\s]/g, "").toLowerCase();
+  const normalized = targetName.replace(/[:.\s_]/g, "").toLowerCase();
   root.traverse((o) => {
-    if (!found && o.name && o.name.replace(/[:.\s]/g, "").toLowerCase() === normalized) {
+    if (!found && o.name && o.name.replace(/[:.\s_]/g, "").toLowerCase() === normalized) {
       found = o;
     }
   });

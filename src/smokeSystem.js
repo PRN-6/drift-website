@@ -41,7 +41,7 @@ export class DriftSmokeSystem {
     this.texture = createSoftSmokeTexture();
     this.particles = [];
     this.cursor = 0;
-    this.tintColor = new THREE.Color(0xf3dfd0);
+    this.tintColor = new THREE.Color(0xb6becb);
 
     for (let i = 0; i < maxParticles; i++) {
       const mat = new THREE.SpriteMaterial({
@@ -72,7 +72,7 @@ export class DriftSmokeSystem {
   }
 
   setMood(isTwilight) {
-    this.tintColor.setHex(isTwilight ? 0x9aa8c4 : 0xf4dec8);
+    this.tintColor.setHex(isTwilight ? 0x9aa8c4 : 0xb6becb);
   }
 
   clear() {
@@ -98,7 +98,7 @@ export class DriftSmokeSystem {
       p.life = 1.2 + Math.random() * 0.85;
       p.startScale = 0.65 + Math.random() * 0.35;
       p.endScale = 3.8 + Math.random() * 2.2;
-      p.peakOpacity = (0.18 + Math.random() * 0.12) * Math.min(1.0, intensity);
+      p.peakOpacity = (0.28 + Math.random() * 0.14) * Math.min(1.0, intensity);
       p.vel.set(
         (Math.random() - 0.5) * 1.1,
         0.7 + Math.random() * 0.9,
