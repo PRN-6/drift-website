@@ -1,6 +1,7 @@
 """Procedural alpine mountain terrain, banked winding road, guardrails, and foliage."""
 
 import math
+import os
 import random
 import bpy
 import bmesh
@@ -39,7 +40,7 @@ def _new_material(name):
 # ---------------------------------------------------------------------------
 
 def create_asphalt_material():
-    """Procedural weathered mountain asphalt with dual drift tire skid marks."""
+    """2K PBR mountain asphalt blended with procedural dual drift tire skid marks."""
     mat, nt, bsdf, _ = _new_material("Mat_MountainAsphalt")
 
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
@@ -47,45 +48,91 @@ def create_asphalt_material():
     nt.links.new(tex_coord.outputs["UV"], sep_uv.inputs["Vector"])
 
     # UV.x = lateral distance in meters (0 at centerline), UV.y = distance along road in meters
-    # Fine aggregate noise (metric UV)
-    noise_fine = nt.nodes.new("ShaderNodeTexNoise")
-    noise_fine.inputs["Scale"].default_value = 38.0
-    noise_fine.inputs["Detail"].default_value = 12.0
-    noise_fine.inputs["Roughness"].default_value = 0.78
-    nt.links.new(tex_coord.outputs["UV"], noise_fine.inputs["Vector"])
+    has_pbr = (
+        os.path.exists(config.ASPHALT_DIFF_TEX)
+        and os.path.exists(config.ASPHALT_NOR_TEX)
+        and os.path.exists(config.ASPHALT_ROUGH_TEX)
+    )
 
-    # Macro weathering patches
-    noise_macro = nt.nodes.new("ShaderNodeTexNoise")
-    noise_macro.inputs["Scale"].default_value = 0.28
-    noise_macro.inputs["Detail"].default_value = 6.0
-    noise_macro.inputs["Roughness"].default_value = 0.62
-    nt.links.new(tex_coord.outputs["UV"], noise_macro.inputs["Vector"])
+    if has_pbr:
+        mapping = nt.nodes.new("ShaderNodeMapping")
+        mapping.inputs["Scale"].default_value = (0.22, 0.22, 1.0)
+        nt.links.new(tex_coord.outputs["UV"], mapping.inputs["Vector"])
 
-    # Base asphalt color ramp (rich dark weathered tarmac)
-    ramp_col = nt.nodes.new("ShaderNodeValToRGB")
-    ramp_col.color_ramp.elements[0].position = 0.28
-    ramp_col.color_ramp.elements[0].color = (0.016, 0.017, 0.019, 1.0)
-    ramp_col.color_ramp.elements[1].position = 0.74
-    ramp_col.color_ramp.elements[1].color = (0.042, 0.044, 0.048, 1.0)
-    nt.links.new(noise_macro.outputs["Fac"], ramp_col.inputs["Fac"])
+        tex_diff = nt.nodes.new("ShaderNodeTexImage")
+        tex_diff.image = bpy.data.images.load(config.ASPHALT_DIFF_TEX, check_existing=True)
+        nt.links.new(mapping.outputs["Vector"], tex_diff.inputs["Vector"])
 
-    # Blend fine aggregate micro-contrast
-    mix_grain = nt.nodes.new("ShaderNodeMix")
-    mix_grain.data_type = "RGBA"
-    mix_grain.blend_type = "MULTIPLY"
-    mix_grain.inputs["Factor"].default_value = 0.35
-    nt.links.new(ramp_col.outputs["Color"], mix_grain.inputs[6])
+        tex_rough = nt.nodes.new("ShaderNodeTexImage")
+        img_rough = bpy.data.images.load(config.ASPHALT_ROUGH_TEX, check_existing=True)
+        img_rough.colorspace_settings.name = "Non-Color"
+        tex_rough.image = img_rough
+        nt.links.new(mapping.outputs["Vector"], tex_rough.inputs["Vector"])
 
-    ramp_grain = nt.nodes.new("ShaderNodeValToRGB")
-    ramp_grain.color_ramp.elements[0].position = 0.25
-    ramp_grain.color_ramp.elements[0].color = (0.65, 0.65, 0.68, 1.0)
-    ramp_grain.color_ramp.elements[1].position = 0.75
-    ramp_grain.color_ramp.elements[1].color = (1.15, 1.15, 1.15, 1.0)
-    nt.links.new(noise_fine.outputs["Fac"], ramp_grain.inputs["Fac"])
-    nt.links.new(ramp_grain.outputs["Color"], mix_grain.inputs[7])
+        tex_nor = nt.nodes.new("ShaderNodeTexImage")
+        img_nor = bpy.data.images.load(config.ASPHALT_NOR_TEX, check_existing=True)
+        img_nor.colorspace_settings.name = "Non-Color"
+        tex_nor.image = img_nor
+        nt.links.new(mapping.outputs["Vector"], tex_nor.inputs["Vector"])
+
+        # Grade 2K diffuse into rich weathered mountain tarmac
+        mix_grade = nt.nodes.new("ShaderNodeMix")
+        mix_grade.data_type = "RGBA"
+        mix_grade.blend_type = "MULTIPLY"
+        mix_grade.inputs["Factor"].default_value = 1.0
+        mix_grade.inputs[7].default_value = (0.46, 0.47, 0.50, 1.0)
+        nt.links.new(tex_diff.outputs["Color"], mix_grade.inputs[6])
+        base_col_socket = mix_grade.outputs[2]
+
+        # Remap 2K roughness slightly so sunset glints cleanly on road grain
+        rough_map = nt.nodes.new("ShaderNodeMapRange")
+        rough_map.inputs["From Min"].default_value = 0.0
+        rough_map.inputs["From Max"].default_value = 1.0
+        rough_map.inputs["To Min"].default_value = 0.30
+        rough_map.inputs["To Max"].default_value = 0.72
+        nt.links.new(tex_rough.outputs["Color"], rough_map.inputs["Value"])
+        base_rough_socket = rough_map.outputs["Result"]
+
+        nor_map = nt.nodes.new("ShaderNodeNormalMap")
+        nor_map.inputs["Strength"].default_value = 0.85
+        nt.links.new(tex_nor.outputs["Color"], nor_map.inputs["Color"])
+        nt.links.new(nor_map.outputs["Normal"], bsdf.inputs["Normal"])
+    else:
+        noise_fine = nt.nodes.new("ShaderNodeTexNoise")
+        noise_fine.inputs["Scale"].default_value = 38.0
+        noise_fine.inputs["Detail"].default_value = 12.0
+        noise_fine.inputs["Roughness"].default_value = 0.78
+        nt.links.new(tex_coord.outputs["UV"], noise_fine.inputs["Vector"])
+
+        noise_macro = nt.nodes.new("ShaderNodeTexNoise")
+        noise_macro.inputs["Scale"].default_value = 0.28
+        noise_macro.inputs["Detail"].default_value = 6.0
+        noise_macro.inputs["Roughness"].default_value = 0.62
+        nt.links.new(tex_coord.outputs["UV"], noise_macro.inputs["Vector"])
+
+        ramp_col = nt.nodes.new("ShaderNodeValToRGB")
+        ramp_col.color_ramp.elements[0].position = 0.28
+        ramp_col.color_ramp.elements[0].color = (0.016, 0.017, 0.019, 1.0)
+        ramp_col.color_ramp.elements[1].position = 0.74
+        ramp_col.color_ramp.elements[1].color = (0.042, 0.044, 0.048, 1.0)
+        nt.links.new(noise_macro.outputs["Fac"], ramp_col.inputs["Fac"])
+        base_col_socket = ramp_col.outputs["Color"]
+
+        ramp_rough = nt.nodes.new("ShaderNodeMapRange")
+        ramp_rough.inputs["From Min"].default_value = 0.2
+        ramp_rough.inputs["From Max"].default_value = 0.8
+        ramp_rough.inputs["To Min"].default_value = 0.30
+        ramp_rough.inputs["To Max"].default_value = 0.58
+        nt.links.new(noise_macro.outputs["Fac"], ramp_rough.inputs["Value"])
+        base_rough_socket = ramp_rough.outputs["Result"]
+
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.32
+        bump.inputs["Distance"].default_value = 0.018
+        nt.links.new(noise_fine.outputs["Fac"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
     # Procedural drift skid marks curving through the hairpin (V in [135m, 255m])
-    # Mask V range smoothly
     map_v1 = nt.nodes.new("ShaderNodeMapRange")
     map_v1.inputs["From Min"].default_value = 132.0
     map_v1.inputs["From Max"].default_value = 152.0
@@ -103,7 +150,6 @@ def create_asphalt_material():
     nt.links.new(map_v1.outputs["Result"], v_mask.inputs[0])
     nt.links.new(map_v2.outputs["Result"], v_mask.inputs[1])
 
-    # Wave offset so skid tracks drift smoothly across the apex
     wave_u = nt.nodes.new("ShaderNodeMath")
     wave_u.operation = "MULTIPLY"
     wave_u.inputs[1].default_value = 0.052
@@ -119,7 +165,6 @@ def create_asphalt_material():
     drift_center.inputs[2].default_value = -0.35
     nt.links.new(sin_u.outputs["Value"], drift_center.inputs[0])
 
-    # Distance from left/right rear tire track centers (track half-width ~ 0.9m)
     rel_u = nt.nodes.new("ShaderNodeMath")
     rel_u.operation = "SUBTRACT"
     nt.links.new(sep_uv.outputs["X"], rel_u.inputs[0])
@@ -153,7 +198,6 @@ def create_asphalt_material():
     nt.links.new(t_pair.outputs["Value"], skid_mask.inputs[0])
     nt.links.new(v_mask.outputs["Value"], skid_mask.inputs[1])
 
-    # Darken & polish asphalt along skid tracks
     skid_strength = nt.nodes.new("ShaderNodeMath")
     skid_strength.operation = "MULTIPLY"
     skid_strength.inputs[1].default_value = 0.85
@@ -163,30 +207,15 @@ def create_asphalt_material():
     mix_skid.data_type = "RGBA"
     mix_skid.inputs[7].default_value = (0.005, 0.005, 0.006, 1.0)
     nt.links.new(skid_strength.outputs["Value"], mix_skid.inputs["Factor"])
-    nt.links.new(mix_grain.outputs[2], mix_skid.inputs[6])
+    nt.links.new(base_col_socket, mix_skid.inputs[6])
     nt.links.new(mix_skid.outputs[2], bsdf.inputs["Base Color"])
-
-    # Roughness: 0.28..0.58 with glossy tire tracks
-    ramp_rough = nt.nodes.new("ShaderNodeMapRange")
-    ramp_rough.inputs["From Min"].default_value = 0.2
-    ramp_rough.inputs["From Max"].default_value = 0.8
-    ramp_rough.inputs["To Min"].default_value = 0.30
-    ramp_rough.inputs["To Max"].default_value = 0.58
-    nt.links.new(noise_macro.outputs["Fac"], ramp_rough.inputs["Value"])
 
     mix_rough = nt.nodes.new("ShaderNodeMath")
     mix_rough.operation = "MULTIPLY_ADD"
-    mix_rough.inputs[1].default_value = -0.14
+    mix_rough.inputs[1].default_value = -0.15
     nt.links.new(skid_strength.outputs["Value"], mix_rough.inputs[0])
-    nt.links.new(ramp_rough.outputs["Result"], mix_rough.inputs[2])
+    nt.links.new(base_rough_socket, mix_rough.inputs[2])
     nt.links.new(mix_rough.outputs["Value"], bsdf.inputs["Roughness"])
-
-    # Crisp micro aggregate bump
-    bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.32
-    bump.inputs["Distance"].default_value = 0.018
-    nt.links.new(noise_fine.outputs["Fac"], bump.inputs["Height"])
-    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
     return mat
 
@@ -937,8 +966,118 @@ def scatter_foliage_and_rocks(road, col_foliage):
     return placed_pines, placed_rocks
 
 
+def build_drift_track_props(road, col_road):
+    """Append scaled modular motorsport props (Arrow, Barrier, Cone, BarrierCylinder) from DriftTrack3.blend."""
+    if not os.path.exists(config.DRIFT_TRACK_BLEND):
+        print(f"[ENV] DriftTrack3.blend not found at {config.DRIFT_TRACK_BLEND}, skipping track props.")
+        return 0
+
+    proto_names = ["Arrow", "Barrier", "Cone", "BarrierCylinder"]
+    with bpy.data.libraries.load(config.DRIFT_TRACK_BLEND, link=False) as (data_from, data_to):
+        data_to.objects = [n for n in proto_names if n in data_from.objects]
+
+    proto_meshes = {}
+    for o in data_to.objects:
+        if o.type == "MESH":
+            proto_meshes[o.name] = o.data
+            o.data.name = f"TrackProp_{o.name}"
+        bpy.data.objects.remove(o, do_unlink=True)
+
+    placed = 0
+
+    def _spawn_prop(mesh_data, name, dist_m, lat_m, scale_xyz, yaw_offset_deg=0.0, z_lift=0.0):
+        nonlocal placed
+        info = road.sample(dist_m)
+        crown = 0.025 * max(0.0, 1.0 - abs(lat_m) / (config.ROAD_WIDTH * 0.5))
+        pos = info["pos"] + info["right"] * lat_m + info["up"] * (crown + z_lift)
+        rot3 = mathutils.Matrix((info["right"], info["tangent"], info["up"])).transposed()
+        if abs(yaw_offset_deg) > 1e-4:
+            rot3 = rot3 @ mathutils.Matrix.Rotation(math.radians(yaw_offset_deg), 3, "Z")
+        obj = bpy.data.objects.new(name, mesh_data)
+        obj.location = pos
+        obj.rotation_euler = rot3.to_euler("XYZ")
+        obj.scale = scale_xyz
+        col_road.objects.link(obj)
+        placed += 1
+
+    # 1. Left-pointing Chevron Turn Signs along the outer hairpin curve
+    if "Arrow" in proto_meshes:
+        arrow_left_mesh = proto_meshes["Arrow"].copy()
+        arrow_left_mesh.name = "TrackProp_Arrow_Left"
+        bm = bmesh.new()
+        bm.from_mesh(arrow_left_mesh)
+        for v in bm.verts:
+            v.co.x = -v.co.x
+        bmesh.ops.reverse_faces(bm, faces=bm.faces)
+        bm.to_mesh(arrow_left_mesh)
+        bm.free()
+
+        for idx, (d_m, yaw_deg) in enumerate([(154.0, 18.0), (174.0, 22.0), (194.0, 22.0)]):
+            _spawn_prop(
+                arrow_left_mesh,
+                f"Hairpin_Chevron_{idx:02d}",
+                dist_m=d_m,
+                lat_m=(config.ROAD_WIDTH * 0.5) + 1.12,
+                scale_xyz=(0.38, 0.38, 0.38),
+                yaw_offset_deg=yaw_deg,
+                z_lift=-0.06,
+            )
+
+    # 2. Modular Striped Barriers cleanly placed at S-entry runoff & hairpin exit verge
+    if "Barrier" in proto_meshes:
+        barrier_mesh = proto_meshes["Barrier"]
+        barrier_placements = [
+            (132.0, (config.ROAD_WIDTH * 0.5) + 1.15, 86.0),
+            (135.5, (config.ROAD_WIDTH * 0.5) + 1.15, 86.0),
+            (242.0, -((config.ROAD_WIDTH * 0.5) + 1.05), -88.0),
+            (245.5, -((config.ROAD_WIDTH * 0.5) + 1.05), -88.0),
+        ]
+        for idx, (d_m, lat_m, yaw_deg) in enumerate(barrier_placements):
+            _spawn_prop(
+                barrier_mesh,
+                f"Track_Barrier_{idx:02d}",
+                dist_m=d_m,
+                lat_m=lat_m,
+                scale_xyz=(0.38, 0.38, 0.38),
+                yaw_offset_deg=yaw_deg,
+                z_lift=-0.03,
+            )
+
+    # 3. Motorsport Clipping Zone Cones & Bollards hugging the white edge lines
+    if "Cone" in proto_meshes:
+        cone_mesh = proto_meshes["Cone"]
+        cone_spots = [
+            (126.0, 4.25), (132.0, 4.25), (138.0, 4.25),
+            (168.0, -4.32), (174.0, -4.32), (180.0, -4.32),
+            (186.0, -4.32), (192.0, -4.32), (198.0, -4.32),
+        ]
+        for idx, (d_m, lat_m) in enumerate(cone_spots):
+            _spawn_prop(
+                cone_mesh,
+                f"Apex_Cone_{idx:02d}",
+                dist_m=d_m,
+                lat_m=lat_m,
+                scale_xyz=(0.42, 0.42, 0.42),
+                z_lift=0.02,
+            )
+
+    if "BarrierCylinder" in proto_meshes:
+        cyl_mesh = proto_meshes["BarrierCylinder"]
+        for idx, d_m in enumerate([152.0, 160.0, 206.0, 214.0]):
+            _spawn_prop(
+                cyl_mesh,
+                f"Clipping_Bollard_{idx:02d}",
+                dist_m=d_m,
+                lat_m=-4.45,
+                scale_xyz=(0.36, 0.36, 0.36),
+                z_lift=0.018,
+            )
+
+    return placed
+
+
 def build_environment(road):
-    """Build complete mountain terrain, road, guardrails, and alpine foliage."""
+    """Build complete mountain terrain, road, guardrails, drift props, and alpine foliage."""
     col_terrain = get_or_create_collection("01_Terrain_Mountain")
     col_road = get_or_create_collection("02_Road_And_Props")
     col_foliage = get_or_create_collection("03_Foliage_Rocks")
@@ -946,5 +1085,6 @@ def build_environment(road):
     build_mountain_terrain(road, col_terrain)
     build_road_and_markings(road, col_road)
     build_guardrail_and_posts(road, col_road)
+    n_props = build_drift_track_props(road, col_road)
     n_pines, n_rocks = scatter_foliage_and_rocks(road, col_foliage)
-    print(f"[ENV] Built mountain terrain, road, guardrails, {n_pines} pines, {n_rocks} boulders.")
+    print(f"[ENV] Built mountain terrain, road, guardrails, {n_props} track props, {n_pines} pines, {n_rocks} boulders.")

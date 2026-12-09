@@ -6,5 +6,10 @@ __pycache__/
 *.blend1
 *.blend2
 
+# Node / Vite build
+node_modules/
+dist/
+.vite/
+
 # Raw archive (>100 MiB GitHub limit; extracted contents live in assets/drift_track/)
 drift-race-track-free.zip

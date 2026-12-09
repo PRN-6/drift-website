@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TOUGE // Alpine Tandem Drift — Interactive 3D Showcase</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <canvas id="viewport"></canvas>
+
+    <!-- Loading Overlay -->
+    <div id="loader" class="loader">
+      <div class="loader-card">
+        <div class="loader-badge">WEBGL 3D // BLENDER PIPELINE</div>
+        <h1>ALPINE TOUGE TANDEM</h1>
+        <p id="loader-status">Initializing 3D environment &amp; GT-R rigs...</p>
+        <div class="loader-bar-track">
+          <div id="loader-bar" class="loader-bar-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main HUD -->
+    <div id="hud" class="hud">
+      <!-- Top Bar -->
+      <header class="hud-top">
+        <div class="brand glass">
+          <div class="brand-dot"></div>
+          <div>
+            <div class="brand-title">TOUGE // ALPINE DRIFT</div>
+            <div class="brand-sub">2017 LB-Works GT-R R35 &amp; 2011 GT-R GT1 #22</div>
+          </div>
+        </div>
+
+        <div class="top-actions">
+          <div class="pill-group glass" role="group" aria-label="Atmosphere">
+            <button id="btn-mood-golden" class="pill active" data-mood="golden">Golden Hour</button>
+            <button id="btn-mood-twilight" class="pill" data-mood="twilight">Twilight Touge</button>
+          </div>
+          <button id="btn-lights" class="action-btn glass active" title="Toggle Car Headlights">
+            Headlights: <span>ON</span>
+          </button>
+          <button id="btn-video" class="action-btn glass" title="Watch Blender Render Preview">
+            Blender Video
+          </button>
+          <button id="btn-hide-ui" class="action-btn glass" title="Toggle HUD (H)">
+            Hide UI
+          </button>
+        </div>
+      </header>
+
+      <!-- Left Telemetry & Car Focus -->
+      <aside class="hud-left">
+        <section class="panel glass">
+          <div class="panel-header">
+            <span>TANDEM TELEMETRY</span>
+            <span id="sector-badge" class="sector-badge">S-ENTRY</span>
+          </div>
+
+          <div class="car-tabs">
+            <button class="car-tab active" data-focus="tandem">Tandem Pair</button>
+            <button class="car-tab" data-focus="lead">LB-Works R35</button>
+            <button class="car-tab" data-focus="chase">GT1 #22</button>
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="metric">
+              <div class="metric-label">SPEED</div>
+              <div class="metric-val"><span id="tel-speed">72</span><small>km/h</small></div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">SLIP ANGLE</div>
+              <div class="metric-val"><span id="tel-slip">0.0</span><small>deg</small></div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">COUNTER-STEER</div>
+              <div class="metric-val"><span id="tel-steer">0.0</span><small>deg</small></div>
+            </div>
+            <div class="metric">
+              <div class="metric-label">TIRE SMOKE</div>
+              <div class="metric-val"><span id="tel-smoke">0</span><small>%</small></div>
+            </div>
+          </div>
+
+          <div class="car-legend">
+            <div class="legend-item">
+              <span class="swatch swatch-lead"></span>
+              <span>Lead: 2017 LB-Works GT-R R35 Type 2</span>
+            </div>
+            <div class="legend-item">
+              <span class="swatch swatch-chase"></span>
+              <span>Chase: 2011 GT-R GT1 JRM #22</span>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Bottom Camera Director & Timeline Controls -->
+      <footer class="hud-bottom">
+        <div class="controls-dock glass">
+          <div class="camera-row">
+            <button id="btn-autocut" class="cam-pill active" data-cam="auto">Auto Director</button>
+            <button class="cam-pill" data-cam="drone">1 &middot; Drone</button>
+            <button class="cam-pill" data-cam="chase">2 &middot; Low Chase</button>
+            <button class="cam-pill" data-cam="apex">3 &middot; Apex Tripod</button>
+            <button class="cam-pill" data-cam="exit">4 &middot; Sunset Exit</button>
+            <button class="cam-pill" data-cam="orbit">5 &middot; Free Orbit</button>
+          </div>
+
+          <div class="timeline-row">
+            <button id="btn-play" class="play-btn" title="Play / Pause (Space)">Pause</button>
+            <div class="scrubber-wrap">
+              <input id="timeline" type="range" min="0" max="1" step="0.001" value="0" aria-label="Sequence Timeline" />
+              <div class="cut-markers" aria-hidden="true">
+                <span style="left: 0%; width: 25%">Drone</span>
+                <span style="left: 25%; width: 29.1%">Chase</span>
+                <span style="left: 54.1%; width: 22.9%">Apex</span>
+                <span style="left: 77%; width: 23%">Exit</span>
+              </div>
+            </div>
+            <div id="time-readout" class="time-readout">0.0s / 8.0s</div>
+            <div class="speed-group">
+              <button class="speed-btn" data-speed="0.5">0.5x</button>
+              <button class="speed-btn active" data-speed="1">1x</button>
+              <button class="speed-btn" data-speed="1.5">1.5x</button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <!-- Restore HUD pill when hidden -->
+    <button id="btn-show-ui" class="restore-ui glass hidden">Show HUD (H)</button>
+
+    <!-- Blender Preview Video Modal -->
+    <div id="video-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Blender Render Preview">
+      <div class="modal-card glass">
+        <div class="modal-header">
+          <div>
+            <div class="brand-title">BLENDER 5.3 EEVEE RENDER PREVIEW</div>
+            <div class="brand-sub">Offline multi-cam sequence exported from mountain_drift_part1.blend</div>
+          </div>
+          <button id="btn-close-video" class="action-btn glass">Close</button>
+        </div>
+        <video id="preview-video" controls playsinline preload="metadata" src="/videos/mountain_drift_preview.mp4"></video>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
