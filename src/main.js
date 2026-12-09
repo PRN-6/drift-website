@@ -4,7 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 import "./styles.css";
 import { setupCarRig } from "./carRig.js";
-import { PlayerDriftPhysics, ChaseDriftAI } from "./carPhysics.js";
+import { PlayerDriftPhysics, ChaseDriftAI, resolveCarCollision } from "./carPhysics.js";
 import { DriftSmokeSystem } from "./smokeSystem.js";
 import { SkidMarkSystem } from "./skidMarks.js";
 
@@ -72,8 +72,8 @@ async function init() {
   scene.fog = new THREE.Fog(0xf4f6f9, 110, 340);
   scene.environment = createStudioEnvironment(renderer);
 
-  const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 600);
-  camera.position.set(0.0, 24.0, -7.8);
+  const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.2, 600);
+  camera.position.set(-17.5, 19.0, -19.7);
 
   const orbitControls = new OrbitControls(camera, canvas);
   orbitControls.enableDamping = true;
@@ -195,6 +195,11 @@ async function init() {
   function setCameraMode(mode) {
     camMode = mode;
     camButtons.forEach((b) => b.classList.toggle("active", b.dataset.cam === mode));
+    const targetFov = mode === "topdown" ? 36 : 46;
+    if (camera.fov !== targetFov) {
+      camera.fov = targetFov;
+      camera.updateProjectionMatrix();
+    }
     const isOrbit = mode === "orbit";
     orbitControls.enabled = isOrbit;
     if (isOrbit) {
@@ -258,6 +263,7 @@ async function init() {
   const camYawBlend = { value: 0 };
   const tmpDelta = new THREE.Vector3();
   const sunOffset = new THREE.Vector3(24, 38, 18);
+  let camShake = 0;
 
   function wrapAngle(a) {
     while (a > Math.PI) a -= Math.PI * 2;
@@ -272,6 +278,11 @@ async function init() {
     const input = getInput();
     playerPhysics.update(dt, input);
     chaseAI.update(dt, playerPhysics);
+    const impact = resolveCarCollision(playerPhysics, chaseAI);
+    if (impact > 1.2) {
+      camShake = Math.min(0.42, camShake + impact * 0.018);
+    }
+    camShake *= Math.exp(-10.0 * dt);
 
     const leadTel = playerPhysics.toTelemetry();
     const chaseTel = chaseAI.toTelemetry();
@@ -313,12 +324,13 @@ async function init() {
       const rightZ = Math.sin(cy);
 
       if (camMode === "topdown") {
-        // Crisp overhead top-down angle framing both cars, drift arcs, smoke, and black skid marks
+        // SimCity / Clash of Clans style 45-deg isometric overhead diorama angle
         const focusX = playerPhysics.pos.x * 0.65 + chaseAI.pos.x * 0.35 + playerPhysics.vel.x * 0.14;
         const focusZ = playerPhysics.pos.z * 0.65 + chaseAI.pos.z * 0.35 + playerPhysics.vel.z * 0.14;
-        const dynHeight = 23.5 + Math.min(9.0, velSpeed * 0.24);
-        camDesiredPos.set(focusX, dynHeight, focusZ - 5.4);
-        camDesiredLook.set(focusX, 0.4, focusZ);
+        const dynHeight = 18.5 + Math.min(7.0, velSpeed * 0.18);
+        const isoDist = 17.5 + Math.min(6.0, velSpeed * 0.16);
+        camDesiredPos.set(focusX - isoDist, dynHeight, focusZ - isoDist);
+        camDesiredLook.set(focusX, 0.5, focusZ);
       } else if (camMode === "chase") {
         // Framed behind BOTH cars so the chasing GT1 #22 and player LB-Works R35 are both visible
         camDesiredPos.set(
@@ -347,6 +359,11 @@ async function init() {
 
       camera.position.lerp(camDesiredPos, Math.min(1, 7.0 * dt));
       smoothLook.lerp(camDesiredLook, Math.min(1, 9.0 * dt));
+      if (camShake > 0.002) {
+        camera.position.x += (Math.random() - 0.5) * camShake;
+        camera.position.y += (Math.random() - 0.5) * camShake * 0.6;
+        camera.position.z += (Math.random() - 0.5) * camShake;
+      }
       camera.lookAt(smoothLook);
     }
 

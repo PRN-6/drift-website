@@ -12,17 +12,182 @@ function wrapAngle(a) {
   return a;
 }
 
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 /**
- * Arcade-sim 2D drift physics for the player-controlled 2017 LB-Works GT-R R35.
- * Car coordinate convention: +Z = forward, +Y = up, +X = left.
+ * Shared 2D dynamic bicycle + Pacejka-style tire saturation step.
+ * Car axes: +Z forward, +Y up, +X left. Positive heading/steer turns LEFT.
+ */
+function stepVehicleDynamics(state, dt, throttle, targetWheelAngle, handbrake, opts) {
+  const {
+    mass = 1480,
+    iz = 2450,
+    lf = 1.32,
+    lr = 1.43,
+    cf = 68000,
+    cr = 64000,
+    muFront = 1.18,
+    muRear = 1.12,
+    engineForce = 10800,
+    brakeForce = 15500,
+    reverseForce = 6800,
+    maxSpeed = 44.0,
+    maxReverseSpeed = 14.0,
+  } = opts;
+
+  const fwdX = Math.sin(state.heading);
+  const fwdZ = Math.cos(state.heading);
+  const leftX = Math.cos(state.heading);
+  const leftZ = -Math.sin(state.heading);
+
+  let vFwd = state.vel.x * fwdX + state.vel.z * fwdZ;
+  let vLat = state.vel.x * leftX + state.vel.z * leftZ;
+  const speed = Math.hypot(vFwd, vLat);
+
+  // Longitudinal engine / brake forces + quadratic aero drag & rolling resistance
+  let fLong = 0;
+  state.isBraking = (vFwd > 1.2 && throttle < -0.05) || handbrake;
+
+  if (throttle > 0.05) {
+    if (vFwd < -0.6) {
+      fLong += brakeForce * throttle;
+    } else {
+      const topEndFade = 1.0 - 0.55 * clamp(vFwd / maxSpeed, 0, 1);
+      fLong += engineForce * throttle * topEndFade;
+    }
+  } else if (throttle < -0.05) {
+    if (vFwd > 0.6) {
+      fLong += brakeForce * throttle;
+    } else {
+      const revFade = 1.0 - 0.65 * clamp(-vFwd / maxReverseSpeed, 0, 1);
+      fLong += reverseForce * throttle * revFade;
+    }
+  }
+
+  // Rolling drag + aerodynamic drag
+  fLong -= 120 * vFwd + 0.45 * vFwd * Math.abs(vFwd);
+  if (handbrake) {
+    // Handbrake locks rear tires laterally without killing all forward drift momentum
+    fLong -= Math.sign(vFwd) * Math.min(Math.abs(vFwd) * 900, 1800);
+  }
+
+  const ax = fLong / mass;
+  // Weight transfer shifts vertical load between front and rear axles
+  const gForce = 9.81;
+  const staticFront = mass * gForce * (lr / (lf + lr));
+  const staticRear = mass * gForce * (lf / (lf + lr));
+  const transfer = clamp(ax * mass * (0.48 / (lf + lr)), -staticRear * 0.45, staticFront * 0.45);
+  const fzFront = Math.max(1500, staticFront - transfer);
+  const fzRear = Math.max(1500, staticRear + transfer);
+
+  // Rear grip drops under handbrake OR aggressive power-on oversteer
+  let rearMu = muRear;
+  if (handbrake) {
+    rearMu *= 0.18;
+  } else if (throttle > 0.3 && (Math.abs(state.frontWheelAngle) > 0.14 || Math.abs(vLat) > 2.0) && vFwd > 8.5) {
+    // Power-on rear breakaway sustains wide smooth drifts under throttle
+    rearMu *= 0.62;
+  }
+
+  // Dynamic tire slip model blended cleanly into kinematic bicycle below 3.2 m/s
+  const dynBlend = smoothstep(1.2, 3.8, speed);
+  const vRef = Math.max(2.2, Math.abs(vFwd));
+  const dirSign = vFwd >= -0.25 ? 1.0 : -1.0;
+
+  // Kinematic turning rate from actual front wheel angle & wheelbase
+  const wheelbase = lf + lr;
+  const kinYawRate = (vFwd / wheelbase) * Math.tan(state.frontWheelAngle);
+
+  // Axle lateral velocities & slip angles
+  const vyf = vLat + state.yawRate * lf;
+  const vyr = vLat - state.yawRate * lr;
+  const slipF = Math.atan2(vyf, vRef) - state.frontWheelAngle * dirSign;
+  const slipR = Math.atan2(vyr, vRef);
+
+  // Saturating Pacejka-like lateral tire forces
+  const maxFyf = muFront * fzFront;
+  const maxFyr = rearMu * fzRear;
+  const fyf = -maxFyf * Math.tanh((cf * slipF) / maxFyf);
+  const fyr = -maxFyr * Math.tanh((cr * slipR) / maxFyr);
+
+  // Exact energy-conserving rotating-frame dynamics (vLat * yawRate <-> -vFwd * yawRate)
+  const axDyn = (fLong - fyf * Math.sin(state.frontWheelAngle)) / mass + vLat * state.yawRate;
+  const aLatDyn = (fyf * Math.cos(state.frontWheelAngle) + fyr) / mass - vFwd * state.yawRate;
+  const yawAccDyn = (fyf * lf * Math.cos(state.frontWheelAngle) - fyr * lr) / iz;
+
+  // Integrate velocities
+  const vFwdKin = clamp(vFwd + ax * dt, -maxReverseSpeed, maxSpeed);
+  const vFwdDyn = clamp(vFwd + axDyn * dt, -maxReverseSpeed, maxSpeed);
+  vFwd = vFwdKin * (1 - dynBlend) + vFwdDyn * dynBlend;
+
+  const vLatNextDyn = vLat + aLatDyn * dt;
+  const yawRateNextDyn = state.yawRate + yawAccDyn * dt;
+
+  // Below ~3.8 m/s blend smoothly toward pure kinematic Ackermann steering so low-speed turns are crisp & jitter-free
+  const vLatKin = vLat * Math.exp(-16.0 * dt);
+  vLat = vLatKin * (1 - dynBlend) + vLatNextDyn * dynBlend;
+  state.yawRate = kinYawRate * (1 - dynBlend) + yawRateNextDyn * dynBlend;
+
+  // Gentle speed-proportional yaw damping during neutral coasting
+  if (Math.abs(targetWheelAngle) < 0.03 && !handbrake) {
+    state.yawRate *= Math.exp(-1.2 * dt);
+  }
+  state.yawRate = clamp(state.yawRate, -4.2, 4.2);
+
+  // Integrate heading & world velocity
+  state.heading = wrapAngle(state.heading + state.yawRate * dt);
+  const nFwdX = Math.sin(state.heading);
+  const nFwdZ = Math.cos(state.heading);
+  const nLeftX = Math.cos(state.heading);
+  const nLeftZ = -Math.sin(state.heading);
+
+  state.vel.set(
+    nFwdX * vFwd + nLeftX * vLat,
+    0,
+    nFwdZ * vFwd + nLeftZ * vLat
+  );
+  state.pos.addScaledVector(state.vel, dt);
+
+  // Slip angle & visual metrics
+  const nextSpeed = state.vel.length();
+  state.slipAngle = nextSpeed > 1.8 && vFwd > 0.5 ? Math.atan2(vLat, Math.max(1.8, vFwd)) : 0;
+  const absSlip = Math.abs(state.slipAngle);
+  state.isDrifting = absSlip > 0.14 && nextSpeed > 5.0;
+
+  // Wheel rotation (rear wheels spin faster when drifting under throttle)
+  const wheelspin = state.isDrifting && throttle > 0.1 ? 1.48 : 1.0;
+  state.spinDist += vFwd * wheelspin * dt;
+
+  // Body suspension roll (from lateral G-force) & pitch (from longitudinal accel/brake)
+  const lateralG = clamp((fyf + fyr) / (mass * 9.81), -1.4, 1.4);
+  const targetRoll = clamp(-lateralG * 0.055, -0.075, 0.075);
+  const targetPitch = clamp((ax / 9.81) * 0.022, -0.035, 0.035);
+  state.rollRad += (targetRoll - state.rollRad) * clamp(9.0 * dt, 0, 1);
+  state.pitchRad += (targetPitch - state.pitchRad) * clamp(9.0 * dt, 0, 1);
+
+  state.smokeIntensity = clamp(
+    (absSlip - 0.11) * 2.4 + (handbrake && nextSpeed > 6 ? 0.35 : 0),
+    0,
+    1
+  );
+  state.speedKmh = Math.round(nextSpeed * 3.6);
+}
+
+/**
+ * Player-controlled 2017 LB-Works Nissan GT-R R35 with real steering rack,
+ * caster self-alignment during drifts, and dynamic tire saturation.
  */
 export class PlayerDriftPhysics {
   constructor() {
     this.pos = new THREE.Vector3(0, 0, 0);
-    this.heading = 0; // radians around +Y; 0 means nose faces +Z
+    this.heading = 0;
     this.vel = new THREE.Vector3(0, 0, 0);
     this.yawRate = 0;
-    this.steerAngle = 0; // visual front wheel angle (+left, -right)
+    this.frontWheelAngle = 0;
+    this.steerAngle = 0;
     this.spinDist = 0;
     this.rollRad = 0;
     this.pitchRad = 0;
@@ -32,8 +197,6 @@ export class PlayerDriftPhysics {
     this.isDrifting = false;
     this.isBraking = false;
 
-    this._fwd = new THREE.Vector3();
-    this._left = new THREE.Vector3();
     this._quat = new THREE.Quaternion();
   }
 
@@ -42,6 +205,7 @@ export class PlayerDriftPhysics {
     this.heading = heading;
     this.vel.set(0, 0, 0);
     this.yawRate = 0;
+    this.frontWheelAngle = 0;
     this.steerAngle = 0;
     this.spinDist = 0;
     this.rollRad = 0;
@@ -60,117 +224,43 @@ export class PlayerDriftPhysics {
     const steerInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
     const handbrake = Boolean(input.handbrake);
 
-    this._fwd.set(Math.sin(this.heading), 0, Math.cos(this.heading));
-    this._left.set(Math.cos(this.heading), 0, -Math.sin(this.heading));
+    const speed = this.vel.length();
+    // Speed-sensitive steering angle limit (35 deg low speed -> 21 deg top speed unless drifting)
+    const maxSteer = this.isDrifting
+      ? 0.62
+      : 0.60 - 0.24 * smoothstep(10.0, 40.0, speed);
 
-    // Decompose world velocity into car forward & lateral components
-    let vFwd = this.vel.dot(this._fwd);
-    let vLat = this.vel.dot(this._left);
-    const speed = Math.hypot(vFwd, vLat);
-
-    // Acceleration & braking
-    const accelRate = 24.0;
-    const reverseAccel = 14.0;
-    const brakeRate = 32.0;
-    const maxSpeed = 42.0; // ~151 km/h
-
-    this.isBraking = (vFwd > 1.0 && throttle < 0) || handbrake;
-
-    if (throttle > 0) {
-      if (vFwd < -0.5) {
-        vFwd += brakeRate * dt;
-      } else {
-        const powerFalloff = 1.0 - 0.45 * clamp(vFwd / maxSpeed, 0, 1);
-        vFwd += accelRate * powerFalloff * dt;
-      }
-    } else if (throttle < 0) {
-      if (vFwd > 0.8) {
-        vFwd -= brakeRate * dt;
-      } else {
-        vFwd -= reverseAccel * dt;
-      }
+    // Real caster self-aligning torque: when no steer key is pressed during a drift,
+    // front wheels naturally seek the car's velocity direction (opposite-lock counter-steer)!
+    let targetWheelAngle;
+    if (Math.abs(steerInput) > 0.05) {
+      targetWheelAngle = steerInput * maxSteer;
     } else {
-      // Rolling drag
-      vFwd *= Math.exp(-0.9 * dt);
+      targetWheelAngle = clamp(this.slipAngle * 1.05, -0.62, 0.62);
     }
 
-    if (handbrake) {
-      vFwd *= Math.exp(-1.15 * dt);
-    }
-    vFwd = clamp(vFwd, -14.0, maxSpeed);
+    const steerRate = Math.abs(steerInput) > 0.05 ? 5.2 : 6.4;
+    const diff = targetWheelAngle - this.frontWheelAngle;
+    const maxStep = steerRate * dt;
+    this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
+    this.steerAngle = this.frontWheelAngle;
 
-    // Steering & drift yaw dynamics
-    const speedFactor = clamp(speed / 5.5, 0, 1);
-    const dirSign = vFwd >= -0.4 ? 1.0 : -1.0;
+    stepVehicleDynamics(this, dt, throttle, targetWheelAngle, handbrake, {
+      muFront: 1.42,
+      muRear: 1.15,
+      engineForce: 16500,
+    });
 
-    // Drifting engages smoothly on handbrake OR aggressive high-speed steering
-    const highSpeedSteer = Math.abs(steerInput) > 0.1 && speed > 13.0;
-    const gripFactor = handbrake ? 1.55 : highSpeedSteer ? 4.2 : 8.2;
-
-    // Target yaw rate scales cleanly with steering & speed
-    const baseTurnRate = handbrake ? 2.55 : 2.05;
-    const targetYawRate = steerInput * baseTurnRate * speedFactor * dirSign;
-    this.yawRate += (targetYawRate - this.yawRate) * clamp(10.5 * dt, 0, 1);
-    this.heading = wrapAngle(this.heading + this.yawRate * dt);
-
-    // Recompute basis after heading step -> natural drift slip when heading rotates faster than velocity!
-    const prevVelWorld = this._fwd
-      .clone()
-      .multiplyScalar(vFwd)
-      .addScaledVector(this._left, vLat);
-
-    this._fwd.set(Math.sin(this.heading), 0, Math.cos(this.heading));
-    this._left.set(Math.cos(this.heading), 0, -Math.sin(this.heading));
-
-    vFwd = prevVelWorld.dot(this._fwd);
-    vLat = prevVelWorld.dot(this._left);
-
-    // Lateral tire grip (lower while drifting -> smooth tail-out slide!)
-    vLat *= Math.exp(-gripFactor * dt);
-    // Subtle extra kick when initiating handbrake turn
-    if (handbrake && Math.abs(steerInput) > 0.1 && speed > 5.0) {
-      vLat -= steerInput * 6.5 * dt;
-    }
-
-    this.vel
-      .copy(this._fwd)
-      .multiplyScalar(vFwd)
-      .addScaledVector(this._left, vLat);
-    this.pos.addScaledVector(this.vel, dt);
-
-    // Keep within expansive white arena bounds (soft wrap / bounce back cleanly at 440m)
+    // Keep within 440m white arena boundary cleanly
     const limit = 440;
-    if (Math.abs(this.pos.x) > limit || Math.abs(this.pos.z) > limit) {
+    if (Math.abs(this.pos.x) > limit) {
       this.pos.x = clamp(this.pos.x, -limit, limit);
-      this.pos.z = clamp(this.pos.z, -limit, limit);
+      this.vel.x *= -0.3;
     }
-
-    // Slip angle & visual counter-steer blend
-    this.slipAngle = speed > 1.5 ? Math.atan2(vLat, Math.max(1.5, Math.abs(vFwd))) : 0;
-    const absSlip = Math.abs(this.slipAngle);
-    this.isDrifting = absSlip > 0.14 && speed > 5.0;
-
-    // Counter-steer naturally blends player steering + opposite-lock into slide
-    const counterSteer = clamp(this.slipAngle * 0.72, -0.58, 0.58);
-    const targetSteer = clamp(steerInput * 0.44 + counterSteer, -0.62, 0.62);
-    this.steerAngle += (targetSteer - this.steerAngle) * clamp(14.0 * dt, 0, 1);
-
-    // Wheel rotation (rear wheels spin faster during drift/throttle!)
-    const wheelspin = this.isDrifting && throttle > 0 ? 1.55 : 1.0;
-    this.spinDist += vFwd * wheelspin * dt;
-
-    // Body suspension roll & pitch (-rollRad rotates around +Z so negative rollRad leans right side down)
-    const targetRoll = clamp(vLat * 0.012 - this.yawRate * 0.032, -0.09, 0.09);
-    const targetPitch = clamp(
-      (throttle > 0 ? 0.018 : throttle < 0 ? -0.025 : 0) - (handbrake ? 0.015 : 0),
-      -0.04,
-      0.04
-    );
-    this.rollRad += (targetRoll - this.rollRad) * clamp(8.0 * dt, 0, 1);
-    this.pitchRad += (targetPitch - this.pitchRad) * clamp(8.0 * dt, 0, 1);
-
-    this.smokeIntensity = clamp((absSlip - 0.11) * 2.4 + (handbrake && speed > 6 ? 0.45 : 0), 0, 1);
-    this.speedKmh = Math.round(speed * 3.6);
+    if (Math.abs(this.pos.z) > limit) {
+      this.pos.z = clamp(this.pos.z, -limit, limit);
+      this.vel.z *= -0.3;
+    }
   }
 
   toTelemetry() {
@@ -190,29 +280,31 @@ export class PlayerDriftPhysics {
 }
 
 /**
- * Autonomous Tandem Chase AI for the 2011 Nissan GT-R GT1 #22.
- * Follows the player's driven path ~7.2m behind, offsets slightly door-to-quarter
- * during drifts, mirrors slip angles, and steers/counter-steers cleanly.
+ * Autonomous Tandem Chase AI (2011 GT-R GT1 #22) using the same physical bicycle + tire model.
+ * Follows the player's driven breadcrumb path ~7.2m behind and kicks into tandem drifts.
  */
 export class ChaseDriftAI {
   constructor() {
-    this.pos = new THREE.Vector3(0, 0, -8.5);
+    this.pos = new THREE.Vector3(0, 0, -8.2);
     this.heading = 0;
     this.vel = new THREE.Vector3(0, 0, 0);
+    this.yawRate = 0;
+    this.frontWheelAngle = 0;
     this.steerAngle = 0;
     this.spinDist = 0;
     this.rollRad = 0;
     this.pitchRad = 0;
     this.slipAngle = 0;
     this.smokeIntensity = 0;
+    this.speedKmh = 0;
+    this.isDrifting = false;
+    this.isBraking = false;
 
     this.trail = [];
     this._lastTrailPos = new THREE.Vector3(0, 0, 0);
     this._quat = new THREE.Quaternion();
     this._tmpTarget = new THREE.Vector3();
     this._tmpDelta = new THREE.Vector3();
-    this._fwd = new THREE.Vector3();
-    this._left = new THREE.Vector3();
   }
 
   reset(playerPos, playerHeading) {
@@ -221,12 +313,17 @@ export class ChaseDriftAI {
     this.pos.set(bx, 0, bz);
     this.heading = playerHeading;
     this.vel.set(0, 0, 0);
+    this.yawRate = 0;
+    this.frontWheelAngle = 0;
     this.steerAngle = 0;
     this.spinDist = 0;
     this.rollRad = 0;
     this.pitchRad = 0;
     this.slipAngle = 0;
     this.smokeIntensity = 0;
+    this.speedKmh = 0;
+    this.isDrifting = false;
+    this.isBraking = false;
     this.trail = [{ pos: playerPos.clone(), heading: playerHeading, slip: 0 }];
     this._lastTrailPos.copy(playerPos);
   }
@@ -234,104 +331,101 @@ export class ChaseDriftAI {
   update(dt, player) {
     if (dt <= 0) return;
 
-    // Record player breadcrumbs every 0.45m
-    if (this._lastTrailPos.distanceTo(player.pos) > 0.45) {
+    const pFwdX = Math.sin(player.heading);
+    const pFwdZ = Math.cos(player.heading);
+
+    // Record player breadcrumbs every 0.5m along their actual driven path
+    if (this._lastTrailPos.distanceTo(player.pos) > 0.5) {
       this.trail.push({
         pos: player.pos.clone(),
         heading: player.heading,
         slip: player.slipAngle,
       });
       this._lastTrailPos.copy(player.pos);
-      if (this.trail.length > 260) {
+      if (this.trail.length > 240) {
         this.trail.shift();
       }
     }
 
-    // Pick a chase target along the player's driven trail ~7.2m behind the player
-    let targetNode = { pos: player.pos, heading: player.heading, slip: player.slipAngle };
-    let distFromEnd = 0;
+    const distToPlayer = this.pos.distanceTo(player.pos);
+    const playerFwdVel = player.vel.x * pFwdX + player.vel.z * pFwdZ;
+
+    // Pick a steering target ~2.2m behind player along their driven path
+    let steerTarget = null;
+    let arcLen = 0;
     for (let i = this.trail.length - 1; i > 0; i--) {
-      distFromEnd += this.trail[i].pos.distanceTo(this.trail[i - 1].pos);
-      if (distFromEnd >= 7.0) {
-        targetNode = this.trail[i - 1];
+      arcLen += this.trail[i].pos.distanceTo(this.trail[i - 1].pos);
+      if (arcLen >= 2.2) {
+        steerTarget = this.trail[i - 1].pos;
         break;
       }
     }
-
-    // Offset slightly toward outside of drift for authentic door-to-quarter tandem spacing
-    const sideOffset = clamp(targetNode.slip * 2.8, -1.8, 1.8);
-    const tLeftX = Math.cos(targetNode.heading);
-    const tLeftZ = -Math.sin(targetNode.heading);
-    this._tmpTarget.set(
-      targetNode.pos.x + tLeftX * sideOffset,
-      0,
-      targetNode.pos.z + tLeftZ * sideOffset
-    );
-
-    // Fallback if player hasn't moved 7m yet: stay 7.5m behind player's rear bumper
-    if (distFromEnd < 5.0) {
-      this._tmpTarget.set(
-        player.pos.x - Math.sin(player.heading) * 7.6,
-        0,
-        player.pos.z - Math.cos(player.heading) * 7.6
-      );
+    if (!steerTarget) {
+      // Initial fallback: aim near player's rear bumper (short 2.4m offset never swings sideways)
+      this._tmpTarget.set(player.pos.x - pFwdX * 2.4, 0, player.pos.z - pFwdZ * 2.4);
+    } else {
+      this._tmpTarget.copy(steerTarget);
     }
 
     this._tmpDelta.copy(this._tmpTarget).sub(this.pos);
     const distToTarget = this._tmpDelta.length();
-    const distToPlayer = this.pos.distanceTo(player.pos);
 
-    const desiredMoveAngle =
-      distToTarget > 0.25 ? Math.atan2(this._tmpDelta.x, this._tmpDelta.z) : player.heading;
+    const targetBearing =
+      distToTarget > 0.6 ? Math.atan2(this._tmpDelta.x, this._tmpDelta.z) : player.heading;
 
-    // Drift yaw mirroring: kick the tail out in sync with cornering + player's drift
-    const angleDiff = wrapAngle(desiredMoveAngle - this.heading);
-    const cornerKick = clamp(angleDiff * 0.55 + player.slipAngle * 0.72, -0.60, 0.60);
-    const desiredHeading = wrapAngle(desiredMoveAngle - cornerKick);
+    const aiSpeed = this.vel.length();
+    const velAngle = aiSpeed > 2.5 ? Math.atan2(this.vel.x, this.vel.z) : this.heading;
+    const headingErr = wrapAngle(targetBearing - this.heading);
+    const velErr = wrapAngle(targetBearing - velAngle);
 
-    const hErr = wrapAngle(desiredHeading - this.heading);
-    const maxTurn = 4.6;
-    this.heading = wrapAngle(this.heading + clamp(hErr * 6.5, -maxTurn, maxTurn) * dt);
+    // Steering stays locked on player's path; counter-steer always protects against spinouts above 18 deg
+    const absAiSlip = Math.abs(this.slipAngle);
+    const turnAuthority = 1.0 - smoothstep(0.28, 0.56, absAiSlip);
+    const turnCmd = clamp(velErr * 1.45 + headingErr * 0.45, -0.62, 0.62) * turnAuthority;
+    const counterCmd = clamp(this.slipAngle * 1.15, -0.62, 0.62);
+    const targetWheelAngle = clamp(turnCmd + counterCmd, -0.62, 0.62);
 
-    // Speed control with smooth rubber-banding & minimum safe separation (5.2m)
+    const diff = targetWheelAngle - this.frontWheelAngle;
+    const maxStep = 7.5 * dt;
+    this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
+    this.steerAngle = this.frontWheelAngle;
+
+    // Speed control maintains ~7.2m tandem spacing behind player without overshooting tight turns
     const playerSpeed = player.vel.length();
-    let targetSpeed = 0;
-    if (distToPlayer < 5.1) {
-      targetSpeed = Math.max(0, playerSpeed * 0.45);
-    } else if (distToTarget > 0.7) {
-      const catchup = clamp((distToTarget - 1.2) * 3.2, -4.0, 14.0);
-      targetSpeed = clamp(playerSpeed + catchup, 0, 44.0);
+    const aiFwdSpeed =
+      this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
+    const alignCos = Math.cos(headingErr);
+
+    let desiredSpeed = 0;
+    if (distToPlayer < 4.9 && playerFwdVel <= 0.2) {
+      desiredSpeed = -4.5;
+    } else if (distToPlayer < 6.2) {
+      desiredSpeed = Math.max(0, playerFwdVel * 0.45);
+    } else if (distToPlayer > 6.2 || playerSpeed > 1.2) {
+      const gapErr = distToPlayer - 7.0;
+      const turnPenalty = smoothstep(0.45, 1.25, Math.abs(velErr));
+      const maxCornerSpeed = 48.0 - 28.0 * turnPenalty;
+      const catchup = clamp(gapErr * 3.2, -5.0, 16.0);
+      desiredSpeed = clamp((playerSpeed + catchup) * (0.45 + 0.55 * Math.max(0, alignCos)), 0, maxCornerSpeed);
     }
 
-    const desiredVel = this._tmpDelta.set(
-      Math.sin(desiredMoveAngle) * targetSpeed,
-      0,
-      Math.cos(desiredMoveAngle) * targetSpeed
-    );
-    const accelLerp = targetSpeed > this.vel.length() ? 4.8 : 6.8;
-    this.vel.lerp(desiredVel, clamp(accelLerp * dt, 0, 1));
-    this.pos.addScaledVector(this.vel, dt);
+    const speedErr = desiredSpeed - aiFwdSpeed;
+    const throttle = clamp(speedErr * 0.58, -1.0, 1.0);
 
-    this._fwd.set(Math.sin(this.heading), 0, Math.cos(this.heading));
-    this._left.set(Math.cos(this.heading), 0, -Math.sin(this.heading));
-    const vFwd = this.vel.dot(this._fwd);
-    const vLat = this.vel.dot(this._left);
-    const speed = this.vel.length();
+    const aiHandbrake =
+      absAiSlip < 0.14 &&
+      aiFwdSpeed > 12.0 &&
+      alignCos > 0.82 &&
+      distToPlayer > 8.0 &&
+      player.isDrifting &&
+      Math.abs(velErr) > 0.20;
 
-    this.slipAngle = speed > 1.8 ? Math.atan2(vLat, Math.max(1.5, Math.abs(vFwd))) : 0;
-    const absSlip = Math.abs(this.slipAngle);
-
-    // Opposite-lock counter-steering on front wheels
-    const targetSteer = clamp(this.slipAngle * 0.78 + hErr * 0.35, -0.58, 0.58);
-    this.steerAngle += (targetSteer - this.steerAngle) * clamp(12.0 * dt, 0, 1);
-
-    const wheelspin = absSlip > 0.14 ? 1.5 : 1.0;
-    this.spinDist += vFwd * wheelspin * dt;
-
-    const targetRoll = clamp(vLat * 0.012, -0.085, 0.085);
-    this.rollRad += (targetRoll - this.rollRad) * clamp(8.0 * dt, 0, 1);
-    this.pitchRad += ((targetSpeed > speed ? 0.014 : -0.018) - this.pitchRad) * clamp(7.0 * dt, 0, 1);
-    this.smokeIntensity = clamp((absSlip - 0.10) * 2.5, 0, 1);
+    stepVehicleDynamics(this, dt, throttle, targetWheelAngle, aiHandbrake, {
+      muFront: 1.85,
+      muRear: player.isDrifting && alignCos > 0.72 && distToPlayer > 7.5 && distToPlayer < 13.0 ? 1.38 : 1.78,
+      engineForce: 25500,
+      maxSpeed: 48.0,
+    });
   }
 
   toTelemetry() {
@@ -345,6 +439,95 @@ export class ChaseDriftAI {
       rollRad: this.rollRad,
       pitchRad: this.pitchRad,
       smoke: this.smokeIntensity,
+      braking: this.isBraking,
     };
   }
+}
+
+/**
+ * 2D Oriented Bounding Box (SAT) rigid-body collision between two GT-Rs on XZ plane.
+ */
+export function resolveCarCollision(carA, carB) {
+  const aHx = 1.06;
+  const aHz = 2.45;
+  const bHx = 1.02;
+  const bHz = 2.36;
+
+  const aFwdX = Math.sin(carA.heading);
+  const aFwdZ = Math.cos(carA.heading);
+  const aLeftX = Math.cos(carA.heading);
+  const aLeftZ = -Math.sin(carA.heading);
+
+  const bFwdX = Math.sin(carB.heading);
+  const bFwdZ = Math.cos(carB.heading);
+  const bLeftX = Math.cos(carB.heading);
+  const bLeftZ = -Math.sin(carB.heading);
+
+  const dx = carA.pos.x - carB.pos.x;
+  const dz = carA.pos.z - carB.pos.z;
+
+  const axes = [
+    [aLeftX, aLeftZ],
+    [aFwdX, aFwdZ],
+    [bLeftX, bLeftZ],
+    [bFwdX, bFwdZ],
+  ];
+
+  let minOverlap = Infinity;
+  let bestAxisX = 0;
+  let bestAxisZ = 1;
+
+  for (const [ax, az] of axes) {
+    const distProj = Math.abs(dx * ax + dz * az);
+    const rA =
+      aHx * Math.abs(aLeftX * ax + aLeftZ * az) +
+      aHz * Math.abs(aFwdX * ax + aFwdZ * az);
+    const rB =
+      bHx * Math.abs(bLeftX * ax + bLeftZ * az) +
+      bHz * Math.abs(bFwdX * ax + bFwdZ * az);
+
+    const overlap = rA + rB - distProj;
+    if (overlap <= 0) {
+      return 0;
+    }
+    if (overlap < minOverlap) {
+      minOverlap = overlap;
+      const sign = dx * ax + dz * az >= 0 ? 1 : -1;
+      bestAxisX = ax * sign;
+      bestAxisZ = az * sign;
+    }
+  }
+
+  const push = minOverlap * 0.52;
+  carA.pos.x += bestAxisX * push;
+  carA.pos.z += bestAxisZ * push;
+  carB.pos.x -= bestAxisX * push;
+  carB.pos.z -= bestAxisZ * push;
+
+  const rvx = carA.vel.x - carB.vel.x;
+  const rvz = carA.vel.z - carB.vel.z;
+  const velAlongNormal = rvx * bestAxisX + rvz * bestAxisZ;
+
+  let impactSpeed = 0;
+  if (velAlongNormal < 0) {
+    impactSpeed = -velAlongNormal;
+    const restitution = 0.42;
+    const j = -(1 + restitution) * velAlongNormal * 0.5;
+
+    carA.vel.x += bestAxisX * j;
+    carA.vel.z += bestAxisZ * j;
+    carB.vel.x -= bestAxisX * j;
+    carB.vel.z -= bestAxisZ * j;
+
+    const crossA = (carB.pos.x - carA.pos.x) * bestAxisZ - (carB.pos.z - carA.pos.z) * bestAxisX;
+    const yawKick = clamp(crossA * j * 0.045, -1.8, 1.8);
+    carA.yawRate += yawKick;
+    carB.yawRate -= yawKick;
+
+    const jolt = clamp(impactSpeed * 0.008, 0, 0.075);
+    carA.rollRad += (bestAxisX * aLeftX + bestAxisZ * aLeftZ) * jolt;
+    carB.rollRad -= (bestAxisX * bLeftX + bestAxisZ * bLeftZ) * jolt;
+  }
+
+  return impactSpeed;
 }
