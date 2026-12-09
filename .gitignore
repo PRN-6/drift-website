@@ -1,0 +1,10 @@
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Blender backup files
+*.blend1
+*.blend2
+
+# Raw archive (>100 MiB GitHub limit; extracted contents live in assets/drift_track/)
+drift-race-track-free.zip
