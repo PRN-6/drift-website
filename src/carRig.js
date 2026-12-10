@@ -434,9 +434,9 @@ function addCarLights(bodyPivot) {
   headTarget.position.set(0, 0.15, 16);
   bodyPivot.add(headTarget);
 
-  // Dual Xenon projectors
+  // Dual Xenon projectors (subtle studio reflection on bright floor without overexposing white)
   for (const xOff of [0.68, -0.68]) {
-    const spot = new THREE.SpotLight(0xf6f8ff, 46, 48, Math.PI * 0.18, 0.58, 1.45);
+    const spot = new THREE.SpotLight(0xf6f8ff, 6.5, 28, Math.PI * 0.18, 0.65, 1.6);
     spot.position.set(xOff, 0.66, 2.15);
     spot.target = headTarget;
     spot.castShadow = false;
@@ -445,7 +445,7 @@ function addCarLights(bodyPivot) {
   }
 
   // Dynamic rear ruby brake/taillight glow that illuminates drifting tire smoke
-  const tailGlow = new THREE.PointLight(0xff1e0e, 2.6, 8.5, 1.65);
+  const tailGlow = new THREE.PointLight(0xff1e0e, 1.4, 7.5, 1.75);
   tailGlow.position.set(0, 0.78, -2.55);
   bodyPivot.add(tailGlow);
   lightObjects.push(tailGlow);
@@ -637,7 +637,7 @@ export function setupCarRig(gltfScene, name, isLbWorks, maxAnisotropy = 8) {
         const peakE = bm.userData.brakeEmissive ?? 8.5;
         bm.emissiveIntensity = baseE + (peakE - baseE) * brakeLerp;
       }
-      tailGlow.intensity = 2.6 + 6.8 * brakeLerp;
+      tailGlow.intensity = 1.4 + 3.6 * brakeLerp;
     },
   };
 }

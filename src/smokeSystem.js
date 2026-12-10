@@ -58,23 +58,21 @@ function createTurbulentSmokeAtlas() {
         const ny = (y / (tileSize - 1)) * 2 - 1;
         const r = Math.hypot(nx, ny);
 
-        // Domain-warped FBM yields curling vortex smoke tendrils
-        const px = nx * 3.1 + 4.2;
-        const py = ny * 3.1 + 4.2;
+        // Domain-warped FBM yields crisp curling vortex smoke tendrils
+        const px = nx * 3.4 + 4.2;
+        const py = ny * 3.4 + 4.2;
         const warpX = fbm2(px, py, seed, 3) - 0.5;
         const warpY = fbm2(px + 3.7, py + 1.9, seed + 13, 3) - 0.5;
 
-        const macro = fbm2(px + warpX * 1.65, py + warpY * 1.65, seed + 31, 4);
-        const wisps = fbm2(px * 2.1 + warpX * 2.2, py * 2.1 + warpY * 2.2, seed + 71, 4);
+        const macro = fbm2(px + warpX * 1.75, py + warpY * 1.75, seed + 31, 4);
+        const wisps = fbm2(px * 2.2 + warpX * 2.4, py * 2.2 + warpY * 2.4, seed + 71, 4);
 
-        // Domain-warped radial mask eliminates hard circular billboard boundaries
-        const warpedR = Math.max(0, r + (macro - 0.5) * 0.42 + (wisps - 0.5) * 0.18);
-        const radial = Math.max(0, 1 - Math.min(1, warpedR / 0.96));
+        const warpedR = Math.max(0, r + (macro - 0.5) * 0.44 + (wisps - 0.5) * 0.20);
+        const radial = Math.max(0, 1 - Math.min(1, warpedR / 0.92));
         const envelope = radial * radial * (3 - 2 * radial);
 
-        // Crisp dense body + wispy fine structure
-        const density = Math.min(1, envelope * (0.42 + 0.85 * macro));
-        const detail = Math.min(1, envelope * (0.28 + 0.92 * wisps));
+        const density = Math.min(1, envelope * (0.38 + 0.88 * macro));
+        const detail = Math.min(1, envelope * (0.24 + 0.95 * wisps));
         const ridge = Math.min(1, Math.max(0, macro * 0.65 + (wisps - 0.35) * 0.65));
 
         const ax = ox + x;
@@ -98,11 +96,11 @@ function createTurbulentSmokeAtlas() {
 
 /**
  * Single-draw-call GPU instanced volumetric-style drift smoke system.
- * Simulates wheel-well burnout jets, buoyant swirling plumes, directional sun self-shadowing,
- * taillight ruby scatter, and FBM filament erosion over puff lifetime.
+ * Emits sculpted, fast-dissipating wheel-well trails with directional lighting contrast
+ * so smoke looks dramatic behind the rear wheels without washing out the studio viewport.
  */
 export class DriftSmokeSystem {
-  constructor(scene, maxParticles = 520) {
+  constructor(scene, maxParticles = 240) {
     this.maxParticles = maxParticles;
     this.atlas = createTurbulentSmokeAtlas();
 
@@ -134,11 +132,10 @@ export class DriftSmokeSystem {
       depthTest: true,
       uniforms: {
         uAtlas: { value: this.atlas },
-        uSunDir: { value: new THREE.Vector3(24, 38, 18).normalize() },
-        uSunHighlight: { value: new THREE.Color(0xf7f9fc) }, // converts hex sRGB cleanly to linear
-        uCoreShadow: { value: new THREE.Color(0x5b6472) },
-        uBrakeColor: { value: new THREE.Color(0xff2b14) },
-        uWindTime: { value: 0 },
+        uSunDir: { value: new THREE.Vector3(22, 36, 18).normalize() },
+        uSunHighlight: { value: new THREE.Color(0xe3e8f0) },
+        uCoreShadow: { value: new THREE.Color(0x454e5c) },
+        uBrakeColor: { value: new THREE.Color(0xff2c14) },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aInstPos;
@@ -172,19 +169,16 @@ export class DriftSmokeSystem {
           vec2 localPos = position.xy;
           vec2 rotated = vec2(localPos.x * c - localPos.y * s, localPos.x * s + localPos.y * c) * scale;
 
-          // Extract world-space camera right & up axes directly from viewMatrix
           vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
           vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
           vec3 worldPos = aInstPos + camRight * rotated.x + camUp * rotated.y;
 
-          // Softly lift bottom vertices away from intersecting ground floor cleanly
           vWorldY = worldPos.y;
-          worldPos.y = max(0.025, worldPos.y);
+          worldPos.y = max(0.02, worldPos.y);
 
           vLocalUv = uv;
           float tx = mod(tile, 2.0) * 0.5;
           float ty = floor(tile * 0.5) * 0.5;
-          // Inset UV slightly (0.015) to avoid neighbor tile bleeding under linear mipmaps
           vAtlasUv = vec2(tx, ty) + (0.015 + uv * 0.47);
 
           gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
@@ -214,34 +208,29 @@ export class DriftSmokeSystem {
           float ridge = tex.b;
           float envelope = tex.a;
 
-          // Progressive wispy dissolution over puff life: core survives longest while outer tendrils break up
-          float dissolve = mix(0.06, 0.58, pow(vAgeNorm, 1.15));
-          float field = mix(macro, wisps, 0.45 + 0.35 * vAgeNorm);
-          float wispAlpha = smoothstep(dissolve, dissolve + 0.48, field) * envelope;
+          // Progressive wispy dissolution so smoke breaks into curly tendrils instead of foggy blobs
+          float dissolve = mix(0.14, 0.72, pow(vAgeNorm, 0.92));
+          float field = mix(macro, wisps, 0.42 + 0.42 * vAgeNorm);
+          float wispAlpha = smoothstep(dissolve, dissolve + 0.38, field) * envelope;
 
-          // Soft floor feather prevents planar ground cut lines
-          float groundFeather = smoothstep(0.02, 0.24, vWorldY);
+          float groundFeather = smoothstep(0.02, 0.20, vWorldY);
           float alpha = wispAlpha * vOpacity * groundFeather;
-          if (alpha <= 0.004) discard;
+          if (alpha <= 0.005) discard;
 
-          // Pseudo-volumetric lighting: sunlit top/windward crest vs cool dense smoke core/underside
           vec2 centered = vLocalUv * 2.0 - 1.0;
           float verticalGrad = clamp(centered.y * 0.5 + 0.5, 0.0, 1.0);
           float lightSide = clamp(dot(normalize(vec3(centered, 0.85)), normalize(uSunDir)) * 0.5 + 0.5, 0.0, 1.0);
 
           float thickness = clamp(macro * 0.72 + (1.0 - verticalGrad) * 0.28, 0.0, 1.0);
-          float sunLit = clamp(lightSide * 0.58 + verticalGrad * 0.32 + ridge * 0.28 - thickness * 0.28, 0.0, 1.0);
+          float sunLit = clamp(lightSide * 0.56 + verticalGrad * 0.30 + ridge * 0.28 - thickness * 0.32, 0.0, 1.0);
 
-          vec3 col = mix(uCoreShadow, uSunHighlight, smoothstep(0.12, 0.92, sunLit));
+          vec3 col = mix(uCoreShadow, uSunHighlight, smoothstep(0.10, 0.90, sunLit));
+          col = mix(col, uCoreShadow * 0.82, vDensityBias * (1.0 - vAgeNorm) * 0.35);
 
-          // Dense fresh wheel-arch core stays cooler/darker for high contrast on white studio floor
-          col = mix(col, uCoreShadow * 0.88, vDensityBias * (1.0 - vAgeNorm) * 0.32);
+          float brakeGlow = vBrakeScatter * (1.0 - smoothstep(0.0, 0.38, vAgeNorm)) * (0.45 + 0.55 * macro);
+          col = mix(col, uBrakeColor, clamp(brakeGlow * 0.45, 0.0, 0.45));
 
-          // Red taillight illumination scattering inside fresh dense smoke near rear bumper
-          float brakeGlow = vBrakeScatter * (1.0 - smoothstep(0.0, 0.42, vAgeNorm)) * (0.45 + 0.55 * macro);
-          col = mix(col, uBrakeColor, clamp(brakeGlow * 0.55, 0.0, 0.55));
-
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.65));
         }
       `,
     });
@@ -259,16 +248,16 @@ export class DriftSmokeSystem {
         pos: new THREE.Vector3(),
         vel: new THREE.Vector3(),
         age: 0,
-        life: 1.5,
+        life: 1.0,
         rot: 0,
         rotVel: 0,
-        startScale: 0.4,
-        endScale: 3.5,
-        peakOpacity: 0.4,
+        startScale: 0.3,
+        endScale: 2.0,
+        peakOpacity: 0.35,
         tile: i % 4,
         brakeScatter: 0,
         densityBias: 0.5,
-        curlAmp: 0.6,
+        curlAmp: 0.5,
         curlFreq: 2.0,
         phase: Math.random() * Math.PI * 2,
       });
@@ -302,7 +291,7 @@ export class DriftSmokeSystem {
     p.age = 0;
     p.life = params.life;
     p.rot = Math.random() * Math.PI * 2;
-    p.rotVel = (Math.random() - 0.5) * 1.45;
+    p.rotVel = (Math.random() - 0.5) * 1.65;
     p.startScale = params.startScale;
     p.endScale = params.endScale;
     p.peakOpacity = params.peakOpacity;
@@ -310,7 +299,7 @@ export class DriftSmokeSystem {
     p.brakeScatter = params.brakeScatter;
     p.densityBias = params.densityBias;
     p.curlAmp = params.curlAmp;
-    p.curlFreq = 1.6 + Math.random() * 1.4;
+    p.curlFreq = 1.8 + Math.random() * 1.4;
     p.phase = Math.random() * Math.PI * 2;
   }
 
@@ -323,7 +312,6 @@ export class DriftSmokeSystem {
     const heading = telemetry?.heading ?? 0;
     const braking = telemetry?.braking ? 1.0 : 0.0;
 
-    // Car forward (+Z local) and left (+X local) axes in world space
     const fwdX = Math.sin(heading);
     const fwdZ = Math.cos(heading);
     const leftX = Math.cos(heading);
@@ -334,54 +322,53 @@ export class DriftSmokeSystem {
       if (!w) continue;
       const sideSign = corner === "RL" ? 1 : -1;
 
-      // Exact ground contact patch behind rear tire
       this._tmpWorld.set(0, -w.radius * 0.58, -0.32);
       w.steerPivot.localToWorld(this._tmpWorld);
       this._tmpWorld.y = Math.max(0.14, this._tmpWorld.y);
 
-      // Layer A: Dense turbulent wheel-well ejection core jet
-      const jetBack = 2.8 + intensity * 4.8;
-      const wheelKickOut = sideSign * (0.45 + Math.random() * 0.85);
+      // Tight wheel-arch burnout jet trailing neatly behind rear wheel
+      const jetBack = 2.4 + intensity * 3.8;
+      const wheelKickOut = sideSign * (0.35 + Math.random() * 0.65);
       this._spawnPuff({
         pos: new THREE.Vector3(
-          this._tmpWorld.x + (Math.random() - 0.5) * 0.14,
-          this._tmpWorld.y + 0.04,
-          this._tmpWorld.z + (Math.random() - 0.5) * 0.14
+          this._tmpWorld.x + (Math.random() - 0.5) * 0.12,
+          this._tmpWorld.y + 0.03,
+          this._tmpWorld.z + (Math.random() - 0.5) * 0.12
         ),
         vel: new THREE.Vector3(
-          vx * 0.44 - fwdX * jetBack + leftX * wheelKickOut + (Math.random() - 0.5) * 0.9,
-          0.42 + Math.random() * 0.55,
-          vz * 0.44 - fwdZ * jetBack + leftZ * wheelKickOut + (Math.random() - 0.5) * 0.9
+          vx * 0.36 - fwdX * jetBack + leftX * wheelKickOut + (Math.random() - 0.5) * 0.65,
+          0.32 + Math.random() * 0.35,
+          vz * 0.36 - fwdZ * jetBack + leftZ * wheelKickOut + (Math.random() - 0.5) * 0.65
         ),
-        life: 0.95 + Math.random() * 0.55,
-        startScale: 0.42 + Math.random() * 0.22,
-        endScale: 2.35 + Math.random() * 1.15,
-        peakOpacity: (0.46 + Math.random() * 0.16) * Math.min(1, intensity * 1.15),
-        brakeScatter: braking * 0.95,
-        densityBias: 0.9,
-        curlAmp: 0.75,
+        life: 0.72 + Math.random() * 0.38,
+        startScale: 0.30 + Math.random() * 0.14,
+        endScale: 1.55 + Math.random() * 0.70,
+        peakOpacity: (0.42 + Math.random() * 0.14) * Math.min(1, intensity * 1.1),
+        brakeScatter: braking * 0.9,
+        densityBias: 0.85,
+        curlAmp: 0.55,
       });
 
-      // Layer B: Buoyant billowing wake cloud (forms lush curling drift trail)
-      if (intensity > 0.24) {
+      // Secondary curling slipstream wisp (compact scale keeps cars & ground text cleanly visible)
+      if (intensity > 0.32) {
         this._spawnPuff({
           pos: new THREE.Vector3(
-            this._tmpWorld.x + (Math.random() - 0.5) * 0.28,
-            this._tmpWorld.y + 0.12,
-            this._tmpWorld.z + (Math.random() - 0.5) * 0.28
+            this._tmpWorld.x + (Math.random() - 0.5) * 0.22,
+            this._tmpWorld.y + 0.08,
+            this._tmpWorld.z + (Math.random() - 0.5) * 0.22
           ),
           vel: new THREE.Vector3(
-            vx * 0.26 - fwdX * (1.2 + intensity * 2.2) + leftX * sideSign * 0.4 + (Math.random() - 0.5) * 1.25,
-            0.78 + Math.random() * 0.82,
-            vz * 0.26 - fwdZ * (1.2 + intensity * 2.2) + leftZ * sideSign * 0.4 + (Math.random() - 0.5) * 1.25
+            vx * 0.22 - fwdX * (1.0 + intensity * 1.6) + leftX * sideSign * 0.28 + (Math.random() - 0.5) * 0.85,
+            0.48 + Math.random() * 0.42,
+            vz * 0.22 - fwdZ * (1.0 + intensity * 1.6) + leftZ * sideSign * 0.28 + (Math.random() - 0.5) * 0.85
           ),
-          life: 1.75 + Math.random() * 1.05,
-          startScale: 0.65 + Math.random() * 0.35,
-          endScale: 4.4 + Math.random() * 2.3,
-          peakOpacity: (0.34 + Math.random() * 0.14) * Math.min(1, intensity * 1.05),
-          brakeScatter: braking * 0.48,
-          densityBias: 0.42,
-          curlAmp: 1.15,
+          life: 1.05 + Math.random() * 0.52,
+          startScale: 0.44 + Math.random() * 0.20,
+          endScale: 2.25 + Math.random() * 0.95,
+          peakOpacity: (0.30 + Math.random() * 0.12) * Math.min(1, intensity),
+          brakeScatter: braking * 0.42,
+          densityBias: 0.40,
+          curlAmp: 0.85,
         });
       }
     }
@@ -390,15 +377,13 @@ export class DriftSmokeSystem {
   update(dt, activeCars) {
     if (dt <= 0) return;
     this._time += dt;
-    this.material.uniforms.uWindTime.value = this._time;
 
     let maxIntensity = 0;
     for (const [, tel] of activeCars) {
       maxIntensity = Math.max(maxIntensity, tel?.smoke ?? 0);
     }
 
-    // Emit more densely during aggressive high-slip drifts
-    const emitInterval = maxIntensity > 0.6 ? 0.022 : 0.032;
+    const emitInterval = maxIntensity > 0.6 ? 0.042 : 0.056;
     this._emitAccum += dt;
     while (this._emitAccum >= emitInterval) {
       this._emitAccum -= emitInterval;
@@ -407,7 +392,8 @@ export class DriftSmokeSystem {
       }
     }
 
-    const drag = Math.exp(-1.55 * dt);
+    const drag = Math.exp(-1.8 * dt);
+    const riseDrag = Math.exp(-1.6 * dt);
     for (let i = 0; i < this.maxParticles; i++) {
       const p = this.pool[i];
       const i3 = i * 3;
@@ -427,22 +413,20 @@ export class DriftSmokeSystem {
 
       const t = p.age / p.life;
 
-      // Subtle atmospheric curl eddies & thermal buoyancy
       const eddyX = Math.sin(this._time * p.curlFreq + p.phase) * p.curlAmp * dt;
       const eddyZ = Math.cos(this._time * p.curlFreq * 0.87 + p.phase) * p.curlAmp * dt;
       p.vel.x = p.vel.x * drag + eddyX;
       p.vel.z = p.vel.z * drag + eddyZ;
-      p.vel.y = p.vel.y * Math.exp(-0.9 * dt) + 0.28 * dt;
+      p.vel.y = p.vel.y * riseDrag + 0.12 * dt;
 
       p.pos.addScaledVector(p.vel, dt);
       p.rot += p.rotVel * dt * (1.0 - t * 0.45);
 
-      // Explosive initial wheel-arch puff expansion tapering smoothly into wide haze
-      const grow = Math.pow(t, 0.58);
+      const grow = Math.pow(t, 0.62);
       const scale = p.startScale + (p.endScale - p.startScale) * grow;
 
-      const fadeIn = Math.min(1, t / 0.09);
-      const fadeOut = Math.pow(1 - t, 1.38);
+      const fadeIn = Math.min(1, t / 0.10);
+      const fadeOut = Math.pow(1 - t, 1.55);
       const opacity = p.peakOpacity * fadeIn * fadeOut;
 
       this.posData[i3 + 0] = p.pos.x;
