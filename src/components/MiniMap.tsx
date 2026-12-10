@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
+import { CIRCUIT_WAYPOINTS } from "../engine/driftCircuit.ts";
 import { subscribeLiveMinimap, useArenaStore, type LiveMinimapSnapshot } from "../store/useArenaStore.ts";
+import { RALLY_ROAD_PATHS } from "../engine/townRoadsBuilder.ts";
 import type { RampDef, ZoneDef } from "../types/arena.ts";
 
 const MAP_SIZE = 172;
-const CENTER_U = 8;
-const CENTER_V = 16;
-const WORLD_SPAN = 112;
+const CENTER_U = -8;
+const CENTER_V = -1;
+const WORLD_SPAN = 236;
 const SCALE = MAP_SIZE / WORLD_SPAN;
 const PADDOCK_WORLD_HEADING = (-3 * Math.PI) / 4;
 
@@ -14,6 +16,13 @@ const ZONE_SHORT_LABELS: Record<ZoneDef["id"], string> = {
   paddock: "GARAGE",
   about: "ABOUT",
   ramp: "RAMP",
+  projects: "SHIPPED",
+  stack: "STACK",
+  work: "WORK",
+  cubes: "PROJECTS",
+  contact: "CONTACT",
+  socials: "SOCIALS",
+  circuit: "CIRCUIT",
 };
 
 function projectWorld(wx: number, wz: number): { x: number; y: number } {
@@ -65,50 +74,82 @@ function headingToScreenAngle(heading: number): number {
   return Math.atan2(-dv, du);
 }
 
-function renderRadar(
-  canvas: HTMLCanvasElement,
-  snap: LiveMinimapSnapshot,
+interface RadarStaticCache {
+  canvas: HTMLCanvasElement;
+  dpr: number;
+  zonesRef: ZoneDef[];
+  rampsRef: RampDef[];
+  activeZoneCode: string;
+}
+
+function drawStaticRadarBackdrop(
+  targetCanvas: HTMLCanvasElement,
+  dpr: number,
   zones: ZoneDef[],
   ramps: RampDef[],
   activeZoneCode: string
 ): void {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const targetPx = Math.round(MAP_SIZE * dpr);
-  if (canvas.width !== targetPx || canvas.height !== targetPx) {
-    canvas.width = targetPx;
-    canvas.height = targetPx;
+  if (targetCanvas.width !== targetPx || targetCanvas.height !== targetPx) {
+    targetCanvas.width = targetPx;
+    targetCanvas.height = targetPx;
   }
 
-  const ctx = canvas.getContext("2d");
+  const ctx = targetCanvas.getContext("2d");
   if (!ctx) return;
 
   ctx.save();
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
 
-  // Subtle architectural studio surface + border grid
-  ctx.fillStyle = "#f4f6fa";
+  // Soft rally grass meadow radar surface + subtle grid
+  ctx.fillStyle = "#eaf2e6";
   ctx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
 
-  ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+  ctx.strokeStyle = "rgba(104, 134, 88, 0.16)";
   ctx.lineWidth = 1;
-  for (let g = -60; g <= 80; g += 20) {
-    const a = projectWorld(g, -60);
-    const b = projectWorld(g, 80);
+  for (let g = -100; g <= 100; g += 25) {
+    const a = projectWorld(g, -100);
+    const b = projectWorld(g, 100);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
 
-    const c = projectWorld(-60, g);
-    const d = projectWorld(80, g);
+    const c = projectWorld(-100, g);
+    const d = projectWorld(100, g);
     ctx.beginPath();
     ctx.moveTo(c.x, c.y);
     ctx.lineTo(d.x, d.y);
     ctx.stroke();
   }
 
-  // Origin ring + spoke routes toward zones
+  // Interconnected sand rally roads linking every district on radar
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "#d4b483";
+  for (const road of RALLY_ROAD_PATHS) {
+    if (road.points.length < 2) continue;
+    ctx.lineWidth = Math.max(4.5, road.width * SCALE * 0.92);
+    ctx.beginPath();
+    const firstPt = projectWorld(road.points[0][0], road.points[0][1]);
+    ctx.moveTo(firstPt.x, firstPt.y);
+    for (let i = 1; i < road.points.length; i++) {
+      const pt = projectWorld(road.points[i][0], road.points[i][1]);
+      ctx.lineTo(pt.x, pt.y);
+    }
+    if (road.closed) ctx.closePath();
+    ctx.stroke();
+  }
+  const hubPt = projectWorld(0, 0);
+  ctx.beginPath();
+  ctx.arc(hubPt.x, hubPt.y, 11.5 * SCALE, 0, Math.PI * 2);
+  ctx.fillStyle = "#d4b483";
+  ctx.fill();
+  ctx.restore();
+
+  // Origin ring + subtle route guides
   const originPt = projectWorld(0, 0);
   ctx.save();
   ctx.setLineDash([2.5, 3]);
@@ -140,12 +181,14 @@ function renderRadar(
       ctx.lineWidth = 1;
       ctx.stroke();
     } else if (z.id === "paddock") {
-      const box = projectBoxCorners(z.x, z.z, PADDOCK_WORLD_HEADING, 11.7, 5.0);
+      const lotCenterX = z.x + 1.5 * Math.sin(PADDOCK_WORLD_HEADING);
+      const lotCenterZ = z.z + 1.5 * Math.cos(PADDOCK_WORLD_HEADING);
+      const box = projectBoxCorners(lotCenterX, lotCenterZ, PADDOCK_WORLD_HEADING, 14.5, 8.6);
       drawPolygon(ctx, box);
-      ctx.fillStyle = "rgba(15, 23, 42, 0.14)";
+      ctx.fillStyle = "rgba(30, 41, 59, 0.20)";
       ctx.fill();
-      ctx.strokeStyle = isCurrent ? "#10b981" : "rgba(16, 185, 129, 0.55)";
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = isCurrent ? "#10b981" : "rgba(16, 185, 129, 0.65)";
+      ctx.lineWidth = 1.25;
       ctx.stroke();
 
       // Open Bay 01 emerald beacon inside paddock
@@ -156,16 +199,81 @@ function renderRadar(
       ctx.arc(bayPt.x, bayPt.y, 2.5, 0, Math.PI * 2);
       ctx.fillStyle = "#10b981";
       ctx.fill();
-    } else if (z.id === "about") {
-      const box = projectBoxCorners(z.x, z.z, PADDOCK_WORLD_HEADING, 13.8, 9.4);
+    } else if (z.id === "about" || z.id === "projects") {
+      const box = projectBoxCorners(z.x, z.z, PADDOCK_WORLD_HEADING, 13.8, z.id === "projects" ? 9.9 : 9.4);
       drawPolygon(ctx, box);
       ctx.fillStyle = isCurrent ? "rgba(59, 130, 246, 0.16)" : "rgba(100, 116, 139, 0.10)";
       ctx.fill();
       ctx.strokeStyle = isCurrent ? "#2563eb" : "rgba(100, 116, 139, 0.40)";
       ctx.lineWidth = 1;
       ctx.stroke();
+    } else if (z.id === "stack") {
+      const box = projectBoxCorners(z.x, z.z, PADDOCK_WORLD_HEADING, 14.6, 9.4);
+      drawPolygon(ctx, box);
+      ctx.fillStyle = isCurrent ? "rgba(15, 23, 42, 0.85)" : "rgba(15, 23, 42, 0.55)";
+      ctx.fill();
+      ctx.strokeStyle = isCurrent ? "#38bdf8" : "rgba(56, 189, 248, 0.55)";
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    } else if (z.id === "work") {
+      const box = projectBoxCorners(z.x, z.z, PADDOCK_WORLD_HEADING, 15.6, 8.0);
+      drawPolygon(ctx, box);
+      ctx.fillStyle = isCurrent ? "rgba(14, 165, 233, 0.22)" : "rgba(15, 23, 42, 0.14)";
+      ctx.fill();
+      ctx.strokeStyle = isCurrent ? "#0284c7" : "rgba(15, 23, 42, 0.48)";
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    } else if (z.id === "cubes") {
+      const box = projectBoxCorners(z.x, z.z, PADDOCK_WORLD_HEADING, 15.5, 12.0);
+      drawPolygon(ctx, box);
+      ctx.fillStyle = isCurrent ? "rgba(220, 38, 38, 0.18)" : "rgba(15, 23, 42, 0.14)";
+      ctx.fill();
+      ctx.strokeStyle = isCurrent ? "#dc2626" : "rgba(15, 23, 42, 0.48)";
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    } else if (z.id === "contact") {
+      const pt = projectWorld(z.x, z.z);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 12.8 * SCALE, 0, Math.PI * 2);
+      ctx.fillStyle = isCurrent ? "rgba(56, 189, 248, 0.22)" : "rgba(15, 23, 42, 0.10)";
+      ctx.fill();
+      ctx.strokeStyle = isCurrent ? "#0284c7" : "rgba(56, 189, 248, 0.65)";
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+    } else if (z.id === "socials") {
+      const box = projectBoxCorners(z.x, z.z, PADDOCK_WORLD_HEADING, 15.0, 11.0);
+      drawPolygon(ctx, box);
+      ctx.fillStyle = isCurrent ? "rgba(34, 197, 94, 0.20)" : "rgba(15, 23, 42, 0.12)";
+      ctx.fill();
+      ctx.strokeStyle = isCurrent ? "#16a34a" : "rgba(34, 197, 94, 0.60)";
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+    } else if (z.id === "circuit") {
+      const pt = projectWorld(z.x, z.z);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 7.5 * SCALE, 0, Math.PI * 2);
+      ctx.fillStyle = isCurrent ? "rgba(220, 38, 38, 0.22)" : "rgba(2, 132, 199, 0.14)";
+      ctx.fill();
+      ctx.strokeStyle = isCurrent ? "#dc2626" : "#0284c7";
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
     }
   }
+
+  // Gymkhana Drift Circuit perimeter loop on static radar backdrop
+  ctx.save();
+  ctx.setLineDash([3, 3]);
+  ctx.strokeStyle = "rgba(2, 132, 199, 0.48)";
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  CIRCUIT_WAYPOINTS.forEach((wp, idx) => {
+    const p = projectWorld(wp.x, wp.z);
+    if (idx === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  });
+  ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
 
   // Ramp + landing corridor shapes
   for (const r of ramps) {
@@ -214,6 +322,49 @@ function renderRadar(
     ctx.fillStyle = "#ffffff";
     ctx.fillText(z.code, p.x, p.y + 0.4);
   }
+
+  ctx.restore();
+}
+
+function renderRadar(
+  canvas: HTMLCanvasElement,
+  snap: LiveMinimapSnapshot,
+  zones: ZoneDef[],
+  ramps: RampDef[],
+  activeZoneCode: string,
+  cacheRef: { current: RadarStaticCache | null }
+): void {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const targetPx = Math.round(MAP_SIZE * dpr);
+  if (canvas.width !== targetPx || canvas.height !== targetPx) {
+    canvas.width = targetPx;
+    canvas.height = targetPx;
+  }
+
+  const cached = cacheRef.current;
+  let bgCanvas: HTMLCanvasElement;
+  if (
+    !cached ||
+    cached.dpr !== dpr ||
+    cached.zonesRef !== zones ||
+    cached.rampsRef !== ramps ||
+    cached.activeZoneCode !== activeZoneCode
+  ) {
+    bgCanvas = cached?.canvas || document.createElement("canvas");
+    drawStaticRadarBackdrop(bgCanvas, dpr, zones, ramps, activeZoneCode);
+    cacheRef.current = { canvas: bgCanvas, dpr, zonesRef: zones, rampsRef: ramps, activeZoneCode };
+  } else {
+    bgCanvas = cached.canvas;
+  }
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, targetPx, targetPx);
+  ctx.drawImage(bgCanvas, 0, 0);
+  ctx.scale(dpr, dpr);
 
   // Chase AI car diamond marker
   const chasePt = projectWorld(snap.cx, snap.cz);
@@ -290,6 +441,8 @@ export function MiniMap() {
   const zoneCode = useArenaStore((s) => s.zoneCode);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const staticCacheRef = useRef<RadarStaticCache | null>(null);
+  const lastDrawMsRef = useRef(0);
   const snapRef = useRef<LiveMinimapSnapshot>({
     px: 0,
     pz: 0,
@@ -304,11 +457,16 @@ export function MiniMap() {
     const unsubscribe = subscribeLiveMinimap((snap) => {
       snapRef.current = snap;
       if (minimapOpen && canvasRef.current) {
-        renderRadar(canvasRef.current, snap, zones, ramps, zoneCode);
+        const now = performance.now();
+        if (now - lastDrawMsRef.current >= 32) {
+          lastDrawMsRef.current = now;
+          renderRadar(canvasRef.current, snap, zones, ramps, zoneCode, staticCacheRef);
+        }
       }
     });
     if (minimapOpen && canvasRef.current) {
-      renderRadar(canvasRef.current, snapRef.current, zones, ramps, zoneCode);
+      lastDrawMsRef.current = performance.now();
+      renderRadar(canvasRef.current, snapRef.current, zones, ramps, zoneCode, staticCacheRef);
     }
     return unsubscribe;
   }, [minimapOpen, zones, ramps, zoneCode]);
@@ -321,11 +479,10 @@ export function MiniMap() {
         aria-label={minimapOpen ? "Hide Mini-Map (M)" : "Show Mini-Map (M)"}
         aria-expanded={minimapOpen}
         onClick={toggleMinimap}
-        className={`pill-surface flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition-all duration-150 sm:px-3 sm:py-2 sm:text-xs ${
-          minimapOpen
-            ? "bg-slate-900 text-white border-slate-900 shadow-[0_6px_18px_rgba(15,23,42,0.22)]"
-            : "text-slate-900 hover:bg-white"
-        }`}
+        className={`pill-surface flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition-all duration-150 sm:px-3 sm:py-2 sm:text-xs ${minimapOpen
+          ? "bg-slate-900 text-white border-slate-900 shadow-[0_6px_18px_rgba(15,23,42,0.22)]"
+          : "text-slate-900 hover:bg-white"
+          }`}
       >
         <svg
           viewBox="0 0 24 24"
@@ -340,9 +497,8 @@ export function MiniMap() {
         </svg>
         <span>Map</span>
         <span
-          className={`hidden font-mono text-[10px] sm:inline ${
-            minimapOpen ? "text-slate-300" : "text-slate-400"
-          }`}
+          className={`hidden font-mono text-[10px] sm:inline ${minimapOpen ? "text-slate-300" : "text-slate-400"
+            }`}
         >
           M
         </span>
@@ -372,14 +528,12 @@ export function MiniMap() {
               return (
                 <div
                   key={z.id}
-                  className={`flex items-center gap-1 rounded-md px-1.5 py-1 transition-colors ${
-                    active ? "bg-slate-900 text-white" : "bg-slate-900/5 text-slate-600"
-                  }`}
+                  className={`flex items-center gap-1 rounded-md px-1.5 py-1 transition-colors ${active ? "bg-slate-900 text-white" : "bg-slate-900/5 text-slate-600"
+                    }`}
                 >
                   <span
-                    className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
-                      active ? "bg-red-500" : z.id === "paddock" ? "bg-emerald-500" : "bg-slate-400"
-                    }`}
+                    className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${active ? "bg-red-500" : z.id === "paddock" ? "bg-emerald-500" : "bg-slate-400"
+                      }`}
                   />
                   <span className="font-bold">{z.code}</span>
                   <span className="truncate font-medium">{ZONE_SHORT_LABELS[z.id]}</span>

@@ -4,11 +4,8 @@ import { PrnLogo } from "./PrnLogo.tsx";
 export function TopBar() {
   return (
     <header className="flex items-start justify-between gap-2">
-      <div
-        aria-label="PRN Logo"
-        className="pill-surface pointer-events-auto flex items-center rounded-xl px-3 py-2 sm:px-3.5 sm:py-2"
-      >
-        <PrnLogo className="h-5 w-auto sm:h-[22px]" />
+      <div aria-label="prinson Logo" className="pointer-events-auto flex items-center py-1 pl-0.5 select-none">
+        <PrnLogo className="h-[22px] w-auto drop-shadow-[0_0_5px_rgba(244,246,249,0.98)] sm:h-6" />
       </div>
 
       <MiniMap />

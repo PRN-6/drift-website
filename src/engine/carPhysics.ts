@@ -1509,7 +1509,13 @@ export function stepDynamicLetters(
 
   for (const car of cars) {
     const isPlayer = !(car instanceof ChaseDriftAI);
-    for (const letter of letters) {
+    const cx = car.pos.x;
+    const cz = car.pos.z;
+    for (let i = 0; i < letters.length; i++) {
+      const letter = letters[i];
+      const dx = cx - letter.pos.x;
+      const dz = cz - letter.pos.z;
+      if (dx * dx + dz * dz > 22.0) continue;
       const imp = resolveCarLetterCollision(car, letter);
       if (isPlayer && imp > playerImpact) {
         playerImpact = imp;
@@ -1578,6 +1584,7 @@ export function stepDynamicLetters(
     if (b.mesh) {
       b.mesh.position.set(b.pos.x, liftY, b.pos.z);
       b.mesh.rotation.set(b.tiltX, b.heading, b.tiltZ);
+      b.mesh.updateMatrix();
     }
   }
 

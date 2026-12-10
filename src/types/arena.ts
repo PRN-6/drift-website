@@ -1,6 +1,6 @@
 import type * as THREE from "three";
 
-export type CameraMode = "topdown" | "chase" | "tandem" | "orbit";
+export type CameraMode = "topdown" | "chase" | "tandem" | "driver" | "orbit";
 
 export type FleetCarId =
   | "lbworks_gtr"
@@ -25,6 +25,8 @@ export interface FleetCarMeta {
   shortTag: string;
   badge: string;
   rigOpts: RigSetupOptions;
+  /** Eye anchor [x, y, z] inside bodyPivot local space (+Z forward). */
+  cockpitOffset: [number, number, number];
 }
 
 export interface WheelCornerRig {
@@ -61,6 +63,10 @@ export interface CarRig {
   lights: THREE.Object3D[];
   tailGlow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   setLightsEnabled(enabled: boolean): void;
+  /** Toggle real-time mesh shadow casting (active driving cars cast shadows; parked cars use contact AO). */
+  setCastShadow(enabled: boolean): void;
+  /** Soften windshield/glass tint and banners so inside-the-car driver view sees out cleanly. */
+  setCockpitView(enabled: boolean): void;
   applyTelemetry(frameData: CarTelemetry, dt?: number): void;
 }
 
@@ -117,8 +123,24 @@ export interface PaddockSlot {
   obstacle: ObstacleOBB;
 }
 
+export type WorkProductId = "web66" | "privacy68" | "code68";
+export type ProjectCubeId = "web66" | "privacy68" | "code68" | "driftfolio";
+export type ContactChannelId = "email" | "github" | "linkedin" | "x";
+export type SocialId = "github" | "linkedin" | "leetcode" | "hackerrank" | "x" | "email";
+
 export interface ZoneDef {
-  id: "identity" | "paddock" | "about" | "ramp";
+  id:
+    | "identity"
+    | "paddock"
+    | "about"
+    | "ramp"
+    | "projects"
+    | "stack"
+    | "work"
+    | "cubes"
+    | "contact"
+    | "socials"
+    | "circuit";
   code: string;
   title: string;
   subtitle: string;
@@ -126,6 +148,25 @@ export interface ZoneDef {
   z: number;
   triggerRadius: number;
 }
+
+export type CircuitPhase = "idle" | "countdown" | "running" | "finished";
+
+export interface CircuitGateDef {
+  index: number;
+  x: number;
+  z: number;
+  heading: number;
+  halfWidth: number;
+}
+
+export interface DriftToastItem {
+  id: string;
+  badge: string;
+  title: string;
+  detail: string;
+}
+
+export type QualityPreset = "auto" | "high" | "perf";
 
 export interface RampDef {
   id: string;
@@ -150,6 +191,7 @@ export const FLEET_META: Record<FleetCarId, FleetCarMeta> = {
     shortTag: "LB-WORKS R35",
     badge: "WIDEBODY DRIFT",
     rigOpts: { unitScale: 100, materialMode: "lbworks", rigMode: "lbworks", yPad: 0.012 },
+    cockpitOffset: [0.34, 1.06, 0.14],
   },
   audi_r8c: {
     id: "audi_r8c",
@@ -157,6 +199,7 @@ export const FLEET_META: Record<FleetCarId, FleetCarMeta> = {
     shortTag: "AUDI R8C",
     badge: "LE MANS PROTOTYPE",
     rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    cockpitOffset: [0.21, 0.79, 0.42],
   },
   mclaren_650s: {
     id: "mclaren_650s",
@@ -164,6 +207,7 @@ export const FLEET_META: Record<FleetCarId, FleetCarMeta> = {
     shortTag: "650S GT3",
     badge: "GT3 RACE SPEC",
     rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    cockpitOffset: [0.32, 0.96, 0.22],
   },
   porsche_992: {
     id: "porsche_992",
@@ -171,6 +215,7 @@ export const FLEET_META: Record<FleetCarId, FleetCarMeta> = {
     shortTag: "992 GT3 R",
     badge: "MANTHEY #91 GT3",
     rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    cockpitOffset: [0.32, 0.94, 0.24],
   },
   bmw_m4: {
     id: "bmw_m4",
@@ -178,6 +223,7 @@ export const FLEET_META: Record<FleetCarId, FleetCarMeta> = {
     shortTag: "M4 GT3 EVO",
     badge: "MOTORSPORT GT3",
     rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    cockpitOffset: [0.31, 0.98, -0.06],
   },
   redbull_rb22: {
     id: "redbull_rb22",
@@ -185,5 +231,6 @@ export const FLEET_META: Record<FleetCarId, FleetCarMeta> = {
     shortTag: "REDBULL RB22",
     badge: "2026 F1 CAR",
     rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    cockpitOffset: [0.0, 0.97, 0.08],
   },
 };

@@ -14,24 +14,56 @@ function findNode(root: THREE.Object3D, targetName: string): THREE.Object3D | un
   return found;
 }
 
-const TEXTURE_SLOTS = [
-  "map",
-  "normalMap",
-  "roughnessMap",
-  "metalnessMap",
-  "emissiveMap",
-  "aoMap",
-  "alphaMap",
-] as const;
+const COLOR_TEXTURE_SLOTS = ["map", "emissiveMap"] as const;
+const DATA_TEXTURE_SLOTS = ["normalMap", "roughnessMap", "metalnessMap", "aoMap", "alphaMap"] as const;
 
-function applyTextureAnisotropy(mat: THREE.Material | null | undefined, maxAnisotropy: number): void {
+function capTextureResolution(tex: THREE.Texture | null | undefined, maxDim: number): void {
+  if (!tex || !tex.isTexture || !tex.image) return;
+  const img = tex.image as { width?: number; height?: number };
+  const w = img.width || 0;
+  const h = img.height || 0;
+  if (w <= maxDim && h <= maxDim) return;
+  if ((tex.userData._cappedMax as number | undefined) === maxDim) return;
+
+  const scale = maxDim / Math.max(w, h);
+  const nw = Math.max(1, Math.round(w * scale));
+  const nh = Math.max(1, Math.round(h * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = nw;
+  canvas.height = nh;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  try {
+    ctx.drawImage(img as CanvasImageSource, 0, 0, nw, nh);
+    tex.image = canvas;
+    tex.userData._cappedMax = maxDim;
+    tex.needsUpdate = true;
+  } catch {
+    // Keep original image if Canvas2D cannot draw a custom texture source.
+  }
+}
+
+function optimizeAndApplyTextureCaps(
+  mat: THREE.Material | null | undefined,
+  maxAnisotropy: number,
+  colorCap = 1024,
+  dataCap = 512
+): void {
   if (!mat) return;
   const targetAniso = Math.max(1, Math.min(maxAnisotropy, 4));
   const record = mat as unknown as Record<string, THREE.Texture | null | undefined>;
-  for (const slot of TEXTURE_SLOTS) {
+  for (const slot of COLOR_TEXTURE_SLOTS) {
     const tex = record[slot];
-    if (tex && tex.isTexture && tex.anisotropy !== targetAniso) {
-      tex.anisotropy = targetAniso;
+    if (tex && tex.isTexture) {
+      capTextureResolution(tex, colorCap);
+      if (tex.anisotropy !== targetAniso) tex.anisotropy = targetAniso;
+    }
+  }
+  for (const slot of DATA_TEXTURE_SLOTS) {
+    const tex = record[slot];
+    if (tex && tex.isTexture) {
+      capTextureResolution(tex, dataCap);
+      if (tex.anisotropy !== targetAniso) tex.anisotropy = targetAniso;
     }
   }
 }
@@ -162,7 +194,7 @@ function createContactShadowMesh(carSize: THREE.Vector3): THREE.Mesh {
 }
 
 function shouldMeshCastShadow(matNames: string): boolean {
-  return !/interior|int_color|engine|mat0|mm_sw|caliper|calliper|rotor|badge|grille|window|glass|light|emiss|red_galass|material_23|chassis/i.test(
+  return !/interior|int_|engine|mat0|mm_sw|caliper|calliper|rotor|disc|spoke|lug|badge|grille|window|glass|light|emiss|red_galass|material_23|chassis|underbody|floor|mirror|exhaust|rollcage|seat/i.test(
     matNames
   );
 }
@@ -174,14 +206,49 @@ function shouldMeshReceiveShadow(matNames: string): boolean {
   );
 }
 
+interface CockpitGlassState {
+  mat: THREE.MeshStandardMaterial;
+  transparent: boolean;
+  opacity: number;
+  depthWrite: boolean;
+  side: THREE.Side;
+}
+
+function getStdMaterialSignature(m: THREE.Material, bucketTag: string): string | null {
+  const std = m as THREE.MeshStandardMaterial;
+  if (!std || !std.isMeshStandardMaterial) return null;
+  return [
+    bucketTag,
+    std.color ? std.color.getHexString() : "",
+    std.emissive ? std.emissive.getHexString() : "",
+    Math.round((std.roughness ?? 0.5) * 12),
+    Math.round((std.metalness ?? 0) * 12),
+    Math.round((std.opacity ?? 1) * 50),
+    std.transparent ? 1 : 0,
+    Math.round((std.alphaTest ?? 0) * 20),
+    std.side,
+    std.map?.uuid || "",
+    std.normalMap?.uuid || "",
+    std.roughnessMap?.uuid || "",
+    std.metalnessMap?.uuid || "",
+    std.aoMap?.uuid || "",
+    std.emissiveMap?.uuid || "",
+  ].join("|");
+}
+
 function enhanceCarMaterials(
   root: THREE.Object3D,
   materialMode: RigSetupOptions["materialMode"],
   maxAnisotropy: number
-): THREE.MeshStandardMaterial[] {
+): { brakeMaterials: THREE.MeshStandardMaterial[]; cockpitGlass: CockpitGlassState[] } {
   const matCache = new Map<string, THREE.Material>();
+  const matSigCache = new Map<string, THREE.Material>();
   const brakeMaterials: THREE.MeshStandardMaterial[] = [];
-  const targetAniso = materialMode === "showroom" ? Math.max(1, Math.min(maxAnisotropy, 8)) : maxAnisotropy;
+  const cockpitGlass: CockpitGlassState[] = [];
+  const seenGlass = new Set<THREE.Material>();
+  const targetAniso = Math.min(maxAnisotropy, 4);
+  const colorTexCap = materialMode === "showroom" ? 768 : 1024;
+  const dataTexCap = materialMode === "showroom" ? 256 : 512;
 
   root.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
@@ -201,10 +268,14 @@ function enhanceCarMaterials(
       const cached = matCache.get(m.uuid);
       if (cached) return cached;
 
-      applyTextureAnisotropy(m, targetAniso);
       const name = (m.name || "").toLowerCase();
       const stdM = m as THREE.MeshStandardMaterial;
       let result: THREE.Material = m;
+
+      const isCockpitGlassName =
+        /(?:window|windshield|glass_wind|int_glass|int_banner|sunstrip|windshield_banner|glassmat_glass|bmwmat_glass|glass\.005|glass_clear)/i.test(
+          name
+        ) && !/light_glass|red_galass|rear_light|headlight|taillight|lamp/i.test(name);
 
       if (materialMode === "lbworks") {
         if (name.includes("painta") || name.includes("coloured_material")) {
@@ -279,30 +350,22 @@ function enhanceCarMaterials(
             metalness: 0.85,
           });
         } else if (name.includes("windowa")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             color: new THREE.Color(0x090d14),
-            roughness: 0.02,
-            metalness: 0.08,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.015,
-            ior: 1.52,
-            reflectivity: 1.0,
+            roughness: 0.03,
+            metalness: 0.16,
             transparent: true,
             opacity: 0.64,
-            envMapIntensity: 2.25,
+            envMapIntensity: 2.05,
           });
         } else if (name.includes("light_glass")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             color: new THREE.Color(0xe6effa),
-            roughness: 0.02,
-            metalness: 0.04,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.015,
-            ior: 1.55,
-            reflectivity: 1.0,
+            roughness: 0.03,
+            metalness: 0.12,
             transparent: true,
             opacity: 0.25,
-            envMapIntensity: 2.1,
+            envMapIntensity: 1.9,
           });
         } else if (name.includes("grille")) {
           result = tuneStandard(m, {
@@ -318,6 +381,26 @@ function enhanceCarMaterials(
         const isHeroPaint = /paint|carpaint|ext1|wc_team_body|redbull_paint|redbull_decal|r8c_parts/.test(name);
         const isRearLight = /rear_light|emissive_light_rear/.test(name);
 
+        const bucketTag = isTire
+          ? "sr_tire"
+          : isRearLight
+          ? "sr_rear"
+          : isWindow
+          ? "sr_win"
+          : isLightGlass
+          ? "sr_lglass"
+          : isHeroPaint
+          ? "sr_paint"
+          : isCockpitGlassName
+          ? "sr_cglass"
+          : "sr_misc";
+        const sigKey = isRearLight ? null : getStdMaterialSignature(m, bucketTag);
+        if (sigKey && matSigCache.has(sigKey)) {
+          const sharedMat = matSigCache.get(sigKey)!;
+          matCache.set(m.uuid, sharedMat);
+          return sharedMat;
+        }
+
         if (isTire) {
           result = tuneStandard(m, { roughness: 0.84, metalness: 0.02, envMapIntensity: 0.45 });
         } else if (isRearLight) {
@@ -330,35 +413,23 @@ function enhanceCarMaterials(
           result.userData.brakeEmissive = 8.0;
           brakeMaterials.push(result as THREE.MeshStandardMaterial);
         } else if (isWindow) {
-          result = upgradeToPhysical(m, {
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.015,
-            roughness: 0.02,
-            metalness: 0.08,
-            ior: 1.52,
-            reflectivity: 1.0,
-            envMapIntensity: 2.25,
+          result = tuneStandard(m, {
+            roughness: 0.04,
+            metalness: 0.16,
+            envMapIntensity: 2.0,
             ...(stdM.map ? {} : { color: new THREE.Color(0x0b1018), transparent: true, opacity: 0.62 }),
           });
         } else if (isLightGlass) {
-          result = upgradeToPhysical(m, {
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.02,
-            roughness: 0.03,
-            metalness: 0.06,
-            ior: 1.54,
-            reflectivity: 1.0,
-            envMapIntensity: 2.1,
+          result = tuneStandard(m, {
+            roughness: 0.04,
+            metalness: 0.14,
+            envMapIntensity: 1.9,
           });
         } else if (isHeroPaint) {
-          result = upgradeToPhysical(m, {
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.03,
-            ior: 1.52,
-            specularIntensity: 1.0,
-            roughness: Math.min(stdM.roughness ?? 0.16, 0.18),
-            metalness: Math.max(stdM.metalness ?? 0.28, 0.25),
-            envMapIntensity: 1.80,
+          result = tuneStandard(m, {
+            roughness: Math.min(stdM.roughness ?? 0.14, 0.14),
+            metalness: Math.max(stdM.metalness ?? 0.34, 0.34),
+            envMapIntensity: 1.95,
           });
         } else {
           const isBrightUntextured =
@@ -373,16 +444,16 @@ function enhanceCarMaterials(
                 }
           );
         }
+
+        if (sigKey) {
+          matSigCache.set(sigKey, result);
+        }
       } else {
         if (name.includes("mm_ext1")) {
-          result = upgradeToPhysical(m, {
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.045,
-            ior: 1.52,
-            specularIntensity: 0.95,
-            roughness: 0.18,
-            metalness: 0.45,
-            envMapIntensity: 1.85,
+          result = tuneStandard(m, {
+            roughness: 0.14,
+            metalness: 0.52,
+            envMapIntensity: 1.95,
           });
         } else if (name.includes("mm_tyre")) {
           result = tuneStandard(m, { roughness: 0.82, metalness: 0.02, envMapIntensity: 0.45 });
@@ -430,30 +501,22 @@ function enhanceCarMaterials(
           result.userData.brakeEmissive = 8.2;
           brakeMaterials.push(result as THREE.MeshStandardMaterial);
         } else if (name.includes("mm_windows1")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             color: new THREE.Color(0x090d14),
-            roughness: 0.02,
-            metalness: 0.08,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.015,
-            ior: 1.52,
-            reflectivity: 1.0,
+            roughness: 0.03,
+            metalness: 0.16,
             transparent: true,
             opacity: 0.62,
-            envMapIntensity: 2.25,
+            envMapIntensity: 2.0,
           });
         } else if (name.includes("light_glass")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             color: new THREE.Color(0xe6effa),
-            roughness: 0.02,
-            metalness: 0.04,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.015,
-            ior: 1.55,
-            reflectivity: 1.0,
+            roughness: 0.04,
+            metalness: 0.12,
             transparent: true,
             opacity: 0.24,
-            envMapIntensity: 2.1,
+            envMapIntensity: 1.9,
           });
         } else if (name.includes("mm_badges1")) {
           result = tuneStandard(m, { metalness: 0.92, roughness: 0.14, envMapIntensity: 1.8 });
@@ -469,7 +532,18 @@ function enhanceCarMaterials(
           resStd.side = THREE.FrontSide;
         }
         if (!resStd.envMapIntensity) resStd.envMapIntensity = 1.2;
-        applyTextureAnisotropy(resStd, targetAniso);
+        optimizeAndApplyTextureCaps(resStd, targetAniso, colorTexCap, dataTexCap);
+
+        if (isCockpitGlassName && !seenGlass.has(resStd)) {
+          seenGlass.add(resStd);
+          cockpitGlass.push({
+            mat: resStd,
+            transparent: resStd.transparent,
+            opacity: resStd.opacity,
+            depthWrite: resStd.depthWrite,
+            side: resStd.side,
+          });
+        }
       }
       matCache.set(m.uuid, result);
       return result;
@@ -478,7 +552,7 @@ function enhanceCarMaterials(
     mesh.material = Array.isArray(mesh.material) ? upgraded : upgraded[0];
   });
 
-  return brakeMaterials;
+  return { brakeMaterials, cockpitGlass };
 }
 
 function addCarLights(bodyPivot: THREE.Group): {
@@ -513,6 +587,93 @@ function addCarLights(bodyPivot: THREE.Group): {
   bodyPivot.add(tailGlowMesh);
 
   return { lightObjects: [tailGlowMesh], tailGlowMesh };
+}
+
+function mergeMeshesInsidePivot(targetPivot: THREE.Group, freezeMatrices = false): void {
+  targetPivot.updateMatrixWorld(true);
+  const invPivotWorld = targetPivot.matrixWorld.clone().invert();
+  const buckets = new Map<
+    string,
+    {
+      mat: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      geoms: THREE.BufferGeometry[];
+    }
+  >();
+  const sourceMeshes: THREE.Mesh[] = [];
+  const topChildrenToDrop = new Set<THREE.Object3D>();
+
+  targetPivot.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.visible || !mesh.isMesh || !mesh.geometry || Array.isArray(mesh.material) || !mesh.material) return;
+    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
+    const mat = mesh.material;
+    const attrSig = Object.keys(mesh.geometry.attributes).sort().join(",");
+    const idxSig = mesh.geometry.index ? 1 : 0;
+    const key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}|${attrSig}|${idxSig}`;
+    if (!buckets.has(key)) {
+      buckets.set(key, {
+        mat,
+        castShadow: mesh.castShadow,
+        receiveShadow: mesh.receiveShadow,
+        renderOrder: mesh.renderOrder,
+        geoms: [],
+      });
+    }
+    const relMatrix = invPivotWorld.clone().multiply(mesh.matrixWorld);
+    const cloned = mesh.geometry.clone();
+    cloned.applyMatrix4(relMatrix);
+    buckets.get(key)!.geoms.push(cloned);
+    sourceMeshes.push(mesh);
+    let top: THREE.Object3D | null = mesh;
+    while (top && top.parent && top.parent !== targetPivot) {
+      top = top.parent;
+    }
+    if (top && top.parent === targetPivot) {
+      topChildrenToDrop.add(top);
+    }
+  });
+
+  if (sourceMeshes.length <= buckets.size) return;
+
+  for (const sm of sourceMeshes) {
+    sm.geometry.dispose();
+  }
+  for (const child of topChildrenToDrop) {
+    targetPivot.remove(child);
+  }
+
+  for (const b of buckets.values()) {
+    const mergedGeo = b.geoms.length === 1 ? b.geoms[0] : mergeGeometries(b.geoms, false);
+    if (mergedGeo) {
+      const mesh = new THREE.Mesh(mergedGeo, b.mat);
+      mesh.castShadow = b.castShadow;
+      mesh.receiveShadow = b.receiveShadow;
+      mesh.renderOrder = b.renderOrder;
+      if (freezeMatrices) {
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
+      }
+      targetPivot.add(mesh);
+      if (b.geoms.length > 1) {
+        for (const g of b.geoms) g.dispose();
+      }
+    } else {
+      for (const g of b.geoms) {
+        const mesh = new THREE.Mesh(g, b.mat);
+        mesh.castShadow = b.castShadow;
+        mesh.receiveShadow = b.receiveShadow;
+        mesh.renderOrder = b.renderOrder;
+        if (freezeMatrices) {
+          mesh.matrixAutoUpdate = false;
+          mesh.updateMatrix();
+        }
+        targetPivot.add(mesh);
+      }
+    }
+  }
 }
 
 function mergeStaticBodyMeshes(bodyPivot: THREE.Group, gltfScene: THREE.Object3D): void {
@@ -558,6 +719,8 @@ function mergeStaticBodyMeshes(bodyPivot: THREE.Group, gltfScene: THREE.Object3D
 
   const mergedGroup = new THREE.Group();
   mergedGroup.name = `${gltfScene.name || "Body"}_MergedStatic`;
+  mergedGroup.matrixAutoUpdate = false;
+  mergedGroup.updateMatrix();
   for (const b of buckets.values()) {
     const mergedGeo = b.geoms.length === 1 ? b.geoms[0] : mergeGeometries(b.geoms, false);
     if (mergedGeo) {
@@ -565,6 +728,8 @@ function mergeStaticBodyMeshes(bodyPivot: THREE.Group, gltfScene: THREE.Object3D
       mesh.castShadow = b.castShadow;
       mesh.receiveShadow = b.receiveShadow;
       mesh.renderOrder = b.renderOrder;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
       mergedGroup.add(mesh);
       if (b.geoms.length > 1) {
         for (const g of b.geoms) g.dispose();
@@ -575,6 +740,8 @@ function mergeStaticBodyMeshes(bodyPivot: THREE.Group, gltfScene: THREE.Object3D
         mesh.castShadow = b.castShadow;
         mesh.receiveShadow = b.receiveShadow;
         mesh.renderOrder = b.renderOrder;
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
         mergedGroup.add(mesh);
       }
     }
@@ -840,6 +1007,9 @@ function buildWheelRig(
       spinPivot.attach(st);
     }
 
+    // Merge multi-piece spoke/tire/lug meshes sharing identical materials per wheel corner
+    mergeMeshesInsidePivot(spinPivot, true);
+
     wheels[corner] = {
       steerPivot,
       spinPivot,
@@ -895,13 +1065,31 @@ export function setupCarRig(
   const contactShadow = createContactShadowMesh(size);
   carRoot.add(contactShadow);
 
-  const brakeMaterials = enhanceCarMaterials(gltfScene, materialMode, maxAnisotropy);
+  const { brakeMaterials, cockpitGlass } = enhanceCarMaterials(gltfScene, materialMode, maxAnisotropy);
   const wheels = buildWheelRig(carRoot, gltfScene, rigMode);
   mergeStaticBodyMeshes(bodyPivot, gltfScene);
   const { lightObjects, tailGlowMesh } = addCarLights(bodyPivot);
+  contactShadow.matrixAutoUpdate = false;
+  contactShadow.updateMatrix();
+  tailGlowMesh.matrixAutoUpdate = false;
+  tailGlowMesh.updateMatrix();
+
+  const shadowEligibleMeshes: THREE.Mesh[] = [];
+  const collectShadowMeshes = (obj: THREE.Object3D) => {
+    const m = obj as THREE.Mesh;
+    if (m.isMesh && m !== contactShadow && m !== tailGlowMesh && m.castShadow) {
+      shadowEligibleMeshes.push(m);
+    }
+  };
+  bodyPivot.traverse(collectShadowMeshes);
+  for (const w of Object.values(wheels)) {
+    w?.steerPivot.traverse(collectShadowMeshes);
+  }
 
   let brakeLerp = 0;
   let lastBrakeState = -1;
+  let cockpitViewActive = false;
+  let castShadowActive = true;
 
   return {
     name,
@@ -914,6 +1102,32 @@ export function setupCarRig(
     setLightsEnabled(enabled: boolean) {
       for (const l of lightObjects) {
         l.visible = enabled;
+      }
+    },
+    setCastShadow(enabled: boolean) {
+      if (castShadowActive === enabled) return;
+      castShadowActive = enabled;
+      for (const m of shadowEligibleMeshes) {
+        m.castShadow = enabled;
+      }
+    },
+    setCockpitView(enabled: boolean) {
+      if (cockpitViewActive === enabled) return;
+      cockpitViewActive = enabled;
+      for (const entry of cockpitGlass) {
+        const { mat } = entry;
+        if (enabled) {
+          mat.transparent = true;
+          mat.opacity = 0.06;
+          mat.depthWrite = false;
+          mat.side = THREE.FrontSide;
+        } else {
+          mat.transparent = entry.transparent;
+          mat.opacity = entry.opacity;
+          mat.depthWrite = entry.depthWrite;
+          mat.side = entry.side;
+        }
+        mat.needsUpdate = true;
       }
     },
     applyTelemetry(frameData: CarTelemetry, dt = 0.016) {

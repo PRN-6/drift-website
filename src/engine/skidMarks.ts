@@ -26,7 +26,12 @@ export class SkidMarkSystem {
   private readonly _tmpDir = new THREE.Vector3();
   private readonly _tmpSide = new THREE.Vector3();
 
-  constructor(scene: THREE.Scene, maxSegments = 2800) {
+  constructor(
+    scene: THREE.Scene,
+    maxSegments = 2800,
+    private readonly groundHeight = (_x: number, _z: number) => 0,
+    trackColor = 0x16181e
+  ) {
     this.maxSegments = maxSegments;
 
     const vertCount = maxSegments * 4;
@@ -61,7 +66,7 @@ export class SkidMarkSystem {
       polygonOffsetFactor: -2,
       side: THREE.DoubleSide,
       uniforms: {
-        uColor: { value: new THREE.Color(0x16181e) },
+        uColor: { value: new THREE.Color(trackColor) },
       },
       vertexShader: /* glsl */ `
         attribute float aAlpha;
@@ -138,19 +143,18 @@ export class SkidMarkSystem {
     const aArr = this.alphaAttr.array as Float32Array;
     const uvArr = this.uvAttr.array as Float32Array;
 
-    const y = 0.015;
     arr[base * 3 + 0] = p0.x - this._tmpSide.x;
-    arr[base * 3 + 1] = y;
     arr[base * 3 + 2] = p0.z - this._tmpSide.z;
+    arr[base * 3 + 1] = this.groundHeight(arr[base * 3], arr[base * 3 + 2]) + 0.015;
     arr[(base + 1) * 3 + 0] = p0.x + this._tmpSide.x;
-    arr[(base + 1) * 3 + 1] = y;
     arr[(base + 1) * 3 + 2] = p0.z + this._tmpSide.z;
+    arr[(base + 1) * 3 + 1] = this.groundHeight(arr[(base + 1) * 3], arr[(base + 1) * 3 + 2]) + 0.015;
     arr[(base + 2) * 3 + 0] = p1.x - this._tmpSide.x;
-    arr[(base + 2) * 3 + 1] = y;
     arr[(base + 2) * 3 + 2] = p1.z - this._tmpSide.z;
+    arr[(base + 2) * 3 + 1] = this.groundHeight(arr[(base + 2) * 3], arr[(base + 2) * 3 + 2]) + 0.015;
     arr[(base + 3) * 3 + 0] = p1.x + this._tmpSide.x;
-    arr[(base + 3) * 3 + 1] = y;
     arr[(base + 3) * 3 + 2] = p1.z + this._tmpSide.z;
+    arr[(base + 3) * 3 + 1] = this.groundHeight(arr[(base + 3) * 3], arr[(base + 3) * 3 + 2]) + 0.015;
 
     uvArr[base * 2 + 0] = 0;
     uvArr[base * 2 + 1] = distStart;
@@ -176,7 +180,7 @@ export class SkidMarkSystem {
 
   recordCar(carRig: CarRig, intensity: number, braking = false, airborne = false): void {
     const corners: WheelCorner[] = ["RL", "RR", "FL", "FR"];
-    if (airborne || carRig.root.position.y > 0.14) {
+    if (airborne || carRig.root.position.y > this.groundHeight(carRig.root.position.x, carRig.root.position.z) + 0.14) {
       for (const corner of corners) {
         this._lastPoints.delete(`${carRig.name}_${corner}`);
       }

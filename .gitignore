@@ -13,3 +13,6 @@ dist/
 
 # Raw archive (>100 MiB GitHub limit; extracted contents live in assets/drift_track/)
 drift-race-track-free.zip
+
+# Local shallow reference copy of brunosimon/folio-2025
+folio-2025/

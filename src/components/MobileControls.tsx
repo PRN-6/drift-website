@@ -69,11 +69,17 @@ function TouchControlButton({
 }
 
 export function MobileControls() {
-  const isMobile = useIsMobileControls();
   const activeKeys = useArenaStore((s) => s.activeKeys);
   const setTouchInput = useArenaStore((s) => s.actions.setTouchInput);
 
-  if (!isMobile) return null;
+  return <DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} />;
+}
+
+export function DrivingTouchControls({ activeKeys, setTouchInput }: {
+  activeKeys: InputState;
+  setTouchInput: (key: keyof InputState, pressed: boolean) => void;
+}) {
+  if (!useIsMobileControls()) return null;
 
   return (
     <div

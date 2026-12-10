@@ -1,5 +1,19 @@
 import { create } from "zustand";
-import type { CameraMode, FleetCarId, InputState, ParkedSlotSummary, RampDef, ZoneDef } from "../types/arena.ts";
+import type {
+  CameraMode,
+  CircuitPhase,
+  ContactChannelId,
+  DriftToastItem,
+  FleetCarId,
+  InputState,
+  ParkedSlotSummary,
+  ProjectCubeId,
+  QualityPreset,
+  RampDef,
+  SocialId,
+  WorkProductId,
+  ZoneDef,
+} from "../types/arena.ts";
 
 export interface EngineActions {
   setCameraMode: (mode: CameraMode) => void;
@@ -7,7 +21,11 @@ export interface EngineActions {
   resetArena: () => void;
   swapToSlotIndex: (slotIndex: number) => void;
   sayHi: () => void;
+  pulseContactSignal: () => void;
   setTouchInput: (key: keyof InputState, pressed: boolean) => void;
+  startCircuit: () => void;
+  setSoundMuted: (muted: boolean) => void;
+  setQualityPreset: (preset: QualityPreset) => void;
 }
 
 const noopActions: EngineActions = {
@@ -16,7 +34,11 @@ const noopActions: EngineActions = {
   resetArena: () => {},
   swapToSlotIndex: () => {},
   sayHi: () => {},
+  pulseContactSignal: () => {},
   setTouchInput: () => {},
+  startCircuit: () => {},
+  setSoundMuted: () => {},
+  setQualityPreset: () => {},
 };
 
 export interface ArenaStoreState {
@@ -39,6 +61,29 @@ export interface ArenaStoreState {
   aboutDismissed: boolean;
   aboutSaidHi: boolean;
 
+  inProjectsZone: boolean;
+  projectsDismissed: boolean;
+
+  inStackZone: boolean;
+  stackDismissed: boolean;
+
+  inWorkZone: boolean;
+  workDismissed: boolean;
+  selectedProduct: WorkProductId;
+
+  inCubesZone: boolean;
+  cubesDismissed: boolean;
+  selectedCubeId: ProjectCubeId;
+
+  inContactZone: boolean;
+  contactDismissed: boolean;
+  selectedContactChannel: ContactChannelId;
+  contactPingCount: number;
+
+  inSocialsZone: boolean;
+  socialsDismissed: boolean;
+  selectedSocialId: SocialId;
+
   inOpenBay: boolean;
   garageDismissed: boolean;
   openBayNum: string;
@@ -51,14 +96,81 @@ export interface ArenaStoreState {
   minimapZones: ZoneDef[];
   minimapRamps: RampDef[];
 
+  soundMuted: boolean;
+  qualityPreset: QualityPreset;
+
+  circuitPhase: CircuitPhase;
+  circuitNearStart: boolean;
+  circuitGate: number;
+  circuitTotalGates: number;
+  circuitBestLapMs: number | null;
+  circuitBestDriftPts: number;
+  circuitCountdownStep: number;
+
+  toasts: DriftToastItem[];
+  unlockedAchievements: string[];
+
   setActions: (actions: EngineActions) => void;
   setLoader: (progress: number, status: string, done?: boolean) => void;
   dismissAbout: () => void;
+  dismissProjects: () => void;
+  dismissStack: () => void;
+  dismissWork: () => void;
+  selectProduct: (id: WorkProductId) => void;
+  dismissCubes: () => void;
+  selectCube: (id: ProjectCubeId) => void;
+  dismissContact: () => void;
+  selectContactChannel: (id: ContactChannelId) => void;
+  triggerContactPing: () => void;
+  dismissSocials: () => void;
+  selectSocial: (id: SocialId) => void;
   dismissGarage: () => void;
   markSaidHi: () => void;
   toggleMinimap: () => void;
   setMinimapOpen: (open: boolean) => void;
   setMinimapWorldData: (minimapZones: ZoneDef[], minimapRamps: RampDef[]) => void;
+  toggleSoundMuted: () => void;
+  cycleQualityPreset: () => void;
+  unlockAchievement: (id: string, badge: string, title: string, detail: string) => void;
+  pushToast: (toast: DriftToastItem) => void;
+  dismissToast: (id: string) => void;
+}
+
+export interface LiveCircuitSnapshot {
+  elapsedMs: number;
+  driftPoints: number;
+}
+const circuitSnapshot: LiveCircuitSnapshot = { elapsedMs: 0, driftPoints: 0 };
+type CircuitListener = (snapshot: LiveCircuitSnapshot) => void;
+const circuitListeners = new Set<CircuitListener>();
+
+export function subscribeLiveCircuit(listener: CircuitListener): () => void {
+  circuitListeners.add(listener);
+  listener(circuitSnapshot);
+  return () => {
+    circuitListeners.delete(listener);
+  };
+}
+
+export function publishLiveCircuit(elapsedMs: number, driftPoints: number): void {
+  if (elapsedMs === circuitSnapshot.elapsedMs && driftPoints === circuitSnapshot.driftPoints) return;
+  circuitSnapshot.elapsedMs = elapsedMs;
+  circuitSnapshot.driftPoints = driftPoints;
+  for (const listener of circuitListeners) {
+    listener(circuitSnapshot);
+  }
+}
+
+const ACH_STORAGE_KEY = "prinson_drift_achievements_v1";
+function loadUnlockedAchievements(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(ACH_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 export interface LiveMinimapSnapshot {
@@ -163,6 +275,29 @@ export const useArenaStore = create<ArenaStoreState>((set, get) => ({
   aboutDismissed: false,
   aboutSaidHi: false,
 
+  inProjectsZone: false,
+  projectsDismissed: false,
+
+  inStackZone: false,
+  stackDismissed: false,
+
+  inWorkZone: false,
+  workDismissed: false,
+  selectedProduct: "web66",
+
+  inCubesZone: false,
+  cubesDismissed: false,
+  selectedCubeId: "web66",
+
+  inContactZone: false,
+  contactDismissed: false,
+  selectedContactChannel: "email",
+  contactPingCount: 0,
+
+  inSocialsZone: false,
+  socialsDismissed: false,
+  selectedSocialId: "github",
+
   inOpenBay: false,
   garageDismissed: false,
   openBayNum: "01",
@@ -182,10 +317,38 @@ export const useArenaStore = create<ArenaStoreState>((set, get) => ({
   minimapZones: [],
   minimapRamps: [],
 
+  soundMuted: false,
+  qualityPreset: "auto",
+
+  circuitPhase: "idle",
+  circuitNearStart: false,
+  circuitGate: 0,
+  circuitTotalGates: 7,
+  circuitBestLapMs: null,
+  circuitBestDriftPts: 0,
+  circuitCountdownStep: 3,
+
+  toasts: [],
+  unlockedAchievements: loadUnlockedAchievements(),
+
   setActions: (actions) => set({ actions }),
   setLoader: (loaderProgress, loaderStatus, loaderDone = false) =>
     set({ loaderProgress, loaderStatus, loaderDone }),
   dismissAbout: () => set({ aboutDismissed: true }),
+  dismissProjects: () => set({ projectsDismissed: true }),
+  dismissStack: () => set({ stackDismissed: true }),
+  dismissWork: () => set({ workDismissed: true }),
+  selectProduct: (selectedProduct) => set({ selectedProduct, workDismissed: false }),
+  dismissCubes: () => set({ cubesDismissed: true }),
+  selectCube: (selectedCubeId) => set({ selectedCubeId, cubesDismissed: false }),
+  dismissContact: () => set({ contactDismissed: true }),
+  selectContactChannel: (selectedContactChannel) => set({ selectedContactChannel, contactDismissed: false }),
+  triggerContactPing: () => {
+    set((s) => ({ contactPingCount: s.contactPingCount + 1 }));
+    get().actions.pulseContactSignal();
+  },
+  dismissSocials: () => set({ socialsDismissed: true }),
+  selectSocial: (selectedSocialId) => set({ selectedSocialId, socialsDismissed: false }),
   dismissGarage: () => set({ garageDismissed: true }),
   markSaidHi: () => {
     if (get().aboutSaidHi) return;
@@ -195,4 +358,32 @@ export const useArenaStore = create<ArenaStoreState>((set, get) => ({
   toggleMinimap: () => set((s) => ({ minimapOpen: !s.minimapOpen })),
   setMinimapOpen: (minimapOpen) => set({ minimapOpen }),
   setMinimapWorldData: (minimapZones, minimapRamps) => set({ minimapZones, minimapRamps }),
+  toggleSoundMuted: () => {
+    const next = !get().soundMuted;
+    set({ soundMuted: next });
+    get().actions.setSoundMuted(next);
+  },
+  cycleQualityPreset: () => {
+    const order: QualityPreset[] = ["auto", "high", "perf"];
+    const next = order[(order.indexOf(get().qualityPreset) + 1) % order.length];
+    set({ qualityPreset: next });
+    get().actions.setQualityPreset(next);
+  },
+  pushToast: (toast) => {
+    set((s) => ({ toasts: [...s.toasts.filter((t) => t.id !== toast.id), toast].slice(-3) }));
+    setTimeout(() => {
+      get().dismissToast(toast.id);
+    }, 3400);
+  },
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  unlockAchievement: (id, badge, title, detail) => {
+    const prev = get().unlockedAchievements;
+    if (prev.includes(id)) return;
+    const next = [...prev, id];
+    set({ unlockedAchievements: next });
+    try {
+      localStorage.setItem(ACH_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    get().pushToast({ id: `ach_${id}`, badge, title, detail });
+  },
 }));

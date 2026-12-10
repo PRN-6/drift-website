@@ -1,6 +1,17 @@
 import { useEffect, useRef } from "react";
 import { useIsMobileControls } from "../hooks/useIsMobileControls.ts";
 import { subscribeLiveTelemetry, useArenaStore } from "../store/useArenaStore.ts";
+import type { CameraMode } from "../types/arena.ts";
+
+const CAM_ORDER: CameraMode[] = ["topdown", "chase", "tandem", "driver", "orbit"];
+
+const CAM_LABEL: Record<CameraMode, string> = {
+  topdown: "Top-Down",
+  chase: "Chase",
+  tandem: "Tandem",
+  driver: "Driver",
+  orbit: "Orbit",
+};
 
 function KeyChip({
   active,
@@ -36,6 +47,17 @@ export function TelemetryBar() {
   const zoneDistLabel = useArenaStore((s) => s.zoneDistLabel);
   const atZone = useArenaStore((s) => s.atZone);
   const activeKeys = useArenaStore((s) => s.activeKeys);
+  const camMode = useArenaStore((s) => s.camMode);
+  const setCameraMode = useArenaStore((s) => s.actions.setCameraMode);
+  const soundMuted = useArenaStore((s) => s.soundMuted);
+  const toggleSoundMuted = useArenaStore((s) => s.toggleSoundMuted);
+  const qualityPreset = useArenaStore((s) => s.qualityPreset);
+  const cycleQualityPreset = useArenaStore((s) => s.cycleQualityPreset);
+
+  const cycleCamera = () => {
+    const nextIdx = (CAM_ORDER.indexOf(camMode) + 1) % CAM_ORDER.length;
+    setCameraMode(CAM_ORDER[nextIdx]);
+  };
 
   useEffect(() => {
     return subscribeLiveTelemetry((speedStr, slipStr) => {
@@ -87,6 +109,39 @@ export function TelemetryBar() {
         >
           {driftBadge}
         </span>
+
+        {isMobile && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              id="btn-cam-driver-mobile"
+              onClick={() => setCameraMode(camMode === "driver" ? "topdown" : "driver")}
+              className={`rounded-lg border px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.04em] ${
+                camMode === "driver"
+                  ? "border-red-600 bg-red-600 text-white"
+                  : "border-slate-900/15 bg-slate-900/6 text-slate-900"
+              }`}
+            >
+              Driver
+            </button>
+            <button
+              type="button"
+              id="btn-cam-cycle-mobile"
+              onClick={cycleCamera}
+              className="rounded-lg border border-slate-900/15 bg-slate-900/6 px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.04em] text-slate-900"
+            >
+              Cam: {CAM_LABEL[camMode]}
+            </button>
+            <button
+              type="button"
+              id="btn-sound-mobile"
+              onClick={toggleSoundMuted}
+              className="rounded-lg border border-slate-900/15 bg-slate-900/6 px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.04em] text-slate-900"
+            >
+              {soundMuted ? "SFX Off" : "SFX On"}
+            </button>
+          </div>
+        )}
       </div>
 
       <div
@@ -145,9 +200,50 @@ export function TelemetryBar() {
             <KeyChip active={activeKeys.handbrake} className="px-2.5 py-1.5">
               SPACE &middot; Handbrake Drift
             </KeyChip>
-            <span className="font-mono text-[10px] text-slate-500">
-              C: Camera &middot; R: Reset
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-slate-600">
+              <button
+                type="button"
+                id="btn-cam-cycle"
+                onClick={cycleCamera}
+                title="Cycle camera angle (C or keys 1-5)"
+                className="cursor-pointer rounded-md border border-slate-900/15 bg-slate-900/6 px-2 py-0.5 font-semibold text-slate-900 transition-colors hover:border-slate-900/35 hover:bg-slate-900/12"
+              >
+                C: {CAM_LABEL[camMode]}
+              </button>
+              <button
+                type="button"
+                id="btn-cam-driver"
+                onClick={() => setCameraMode(camMode === "driver" ? "topdown" : "driver")}
+                title="Inside-the-car Driver View (Key 4)"
+                className={`cursor-pointer rounded-md border px-2 py-0.5 font-semibold transition-colors ${
+                  camMode === "driver"
+                    ? "border-red-600 bg-red-600 text-white"
+                    : "border-slate-900/15 bg-slate-900/6 text-slate-900 hover:border-slate-900/35 hover:bg-slate-900/12"
+                }`}
+              >
+                4: Driver
+              </button>
+              <button
+                type="button"
+                id="btn-sound-toggle"
+                onClick={toggleSoundMuted}
+                title="Toggle procedural car audio (Key N)"
+                className="cursor-pointer rounded-md border border-slate-900/15 bg-slate-900/6 px-1.5 py-0.5 font-semibold text-slate-900 transition-colors hover:border-slate-900/35 hover:bg-slate-900/12"
+              >
+                {soundMuted ? "N: Muted" : "N: Sound"}
+              </button>
+              <button
+                type="button"
+                id="btn-quality-toggle"
+                onClick={cycleQualityPreset}
+                title="Cycle render quality preset"
+                className="cursor-pointer rounded-md border border-slate-900/15 bg-slate-900/6 px-1.5 py-0.5 font-semibold uppercase text-slate-700 transition-colors hover:border-slate-900/35 hover:bg-slate-900/12"
+              >
+                {qualityPreset}
+              </button>
+              <span className="text-slate-400">&middot;</span>
+              <span>R: Reset</span>
+            </div>
           </div>
         </div>
       )}
