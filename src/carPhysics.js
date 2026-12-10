@@ -304,6 +304,10 @@ export class ChaseDriftAI {
 
     this.trail = [];
     this._lastTrailPos = new THREE.Vector3(0, 0, 0);
+    this._idleTime = 1.0;
+    this._isDonuting = false;
+    this._backingOut = false;
+    this._donutDir = 1;
     this._quat = new THREE.Quaternion();
     this._tmpTarget = new THREE.Vector3();
     this._tmpDelta = new THREE.Vector3();
@@ -328,6 +332,90 @@ export class ChaseDriftAI {
     this.isBraking = false;
     this.trail = [{ pos: playerPos.clone(), heading: playerHeading, slip: 0 }];
     this._lastTrailPos.copy(playerPos);
+    this._idleTime = 1.0;
+    this._isDonuting = false;
+    this._backingOut = false;
+    this._donutDir = 1;
+  }
+
+  _updateDonutDrift(dt, player) {
+    const relX = this.pos.x - player.pos.x;
+    const relZ = this.pos.z - player.pos.z;
+    const dist = Math.hypot(relX, relZ);
+
+    const urX = dist > 0.2 ? relX / dist : 0;
+    const urZ = dist > 0.2 ? relZ / dist : -1;
+    // Unit tangent for orbital direction (+1 keeps main car on left, -1 keeps main car on right)
+    const utX = this._donutDir * urZ;
+    const utZ = -this._donutDir * urX;
+
+    const targetRadius = 7.0;
+    const radErr = dist - targetRadius;
+    const vRadial = this.vel.x * urX + this.vel.z * urZ;
+
+    // Vector-field orbital convergence + strong outward escape when starting too close (< 6.0m)
+    const closeEscape = smoothstep(6.2, 4.4, dist);
+    const radialPull = clamp(radErr * 0.24 + vRadial * 0.09, -0.95, 0.85) - closeEscape * 1.35;
+    const desDirX = utX - urX * radialPull;
+    const desDirZ = utZ - urZ * radialPull;
+    const desLen = Math.hypot(desDirX, desDirZ) || 1;
+    const dirX = desDirX / desLen;
+    const dirZ = desDirZ / desLen;
+    const targetBearing = Math.atan2(dirX, dirZ);
+
+    const aiSpeed = this.vel.length();
+    const velAngle = aiSpeed > 1.6 ? Math.atan2(this.vel.x, this.vel.z) : this.heading;
+    const headingErr = wrapAngle(targetBearing - this.heading);
+    const velErr = wrapAngle(targetBearing - velAngle);
+
+    // Drift steering: track vector field while counter-steering holds a committed 20-32 deg sideways attitude
+    const absAiSlip = Math.abs(this.slipAngle);
+    const turnAuthority = 1.0 - smoothstep(0.36, 0.66, absAiSlip);
+    const turnCmd = clamp(velErr * 1.68 + headingErr * 0.52, -0.62, 0.62) * turnAuthority;
+    const counterCmd = clamp(this.slipAngle * 0.86, -0.48, 0.48);
+    const targetWheelAngle = clamp(turnCmd + counterCmd, -0.62, 0.62);
+
+    const diff = targetWheelAngle - this.frontWheelAngle;
+    const maxStep = 8.5 * dt;
+    this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
+    this.steerAngle = this.frontWheelAngle;
+
+    const toCenterDot = -(Math.sin(this.heading) * urX + Math.cos(this.heading) * urZ);
+    const alignDot = Math.sin(this.heading) * dirX + Math.cos(this.heading) * dirZ;
+
+    const aiFwdSpeed =
+      this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
+
+    // Hysteresis escape when parked tight against main car's bumper (< 5.5m) until clearing to 7.0m
+    if (dist < 5.5 && toCenterDot > 0.2 && aiSpeed < 3.2) {
+      this._backingOut = true;
+    } else if (dist >= 7.0 || toCenterDot <= 0.05) {
+      this._backingOut = false;
+    }
+
+    let throttle;
+    let kickHandbrake = false;
+    if (this._backingOut) {
+      const targetRev = -4.2;
+      throttle = clamp((targetRev - aiFwdSpeed) * 0.95, -1.0, 0.5);
+    } else {
+      let desiredTotalSpeed = 9.5 - clamp(Math.max(0, radErr) * 0.52, 0, 2.2);
+      if (dist < 6.0) {
+        desiredTotalSpeed = 6.2;
+      } else if (aiSpeed < 3.5 && alignDot < 0.25) {
+        desiredTotalSpeed = 6.0;
+      }
+      const speedErr = desiredTotalSpeed - aiSpeed;
+      throttle = clamp(speedErr * 0.80, -0.78, 1.0);
+      kickHandbrake = absAiSlip < 0.26 && aiFwdSpeed > 6.2 && dist > 6.2 && dist < 11.5 && alignDot > 0.35;
+    }
+
+    stepVehicleDynamics(this, dt, throttle, targetWheelAngle, kickHandbrake, {
+      muFront: 2.02,
+      muRear: 0.93,
+      engineForce: 26000,
+      maxSpeed: 20.0,
+    });
   }
 
   update(dt, player) {
@@ -335,6 +423,38 @@ export class ChaseDriftAI {
 
     const pFwdX = Math.sin(player.heading);
     const pFwdZ = Math.cos(player.heading);
+    const playerSpeed = player.vel.length();
+    const playerSpinning = Math.abs(player.yawRate) > 0.35;
+
+    // Engage circular donut drift around the main car whenever it sits idle
+    if (playerSpeed > 1.35 || playerSpinning) {
+      if (this._isDonuting) {
+        this._isDonuting = false;
+        this._backingOut = false;
+        this.trail = [{ pos: player.pos.clone(), heading: player.heading, slip: 0 }];
+        this._lastTrailPos.copy(player.pos);
+      }
+      this._idleTime = 0;
+    } else {
+      this._idleTime += dt;
+      if (!this._isDonuting && this._idleTime >= 0.45) {
+        this._isDonuting = true;
+        const relX = this.pos.x - player.pos.x;
+        const relZ = this.pos.z - player.pos.z;
+        const dist = Math.hypot(relX, relZ);
+        if (dist > 0.5 && this.vel.length() > 2.0) {
+          const dotT = this.vel.x * (relZ / dist) + this.vel.z * (-relX / dist);
+          this._donutDir = dotT >= 0 ? 1 : -1;
+        } else {
+          this._donutDir = 1;
+        }
+      }
+    }
+
+    if (this._isDonuting) {
+      this._updateDonutDrift(dt, player);
+      return;
+    }
 
     // Record player breadcrumbs every 0.5m along their actual driven path
     if (this._lastTrailPos.distanceTo(player.pos) > 0.5) {
@@ -393,7 +513,6 @@ export class ChaseDriftAI {
     this.steerAngle = this.frontWheelAngle;
 
     // Speed control maintains ~7.2m tandem spacing behind player without overshooting tight turns
-    const playerSpeed = player.vel.length();
     const aiFwdSpeed =
       this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
     const alignCos = Math.cos(headingErr);
