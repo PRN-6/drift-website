@@ -8,6 +8,7 @@ import {
   PlayerDriftPhysics,
   resolveCarCollision,
   resolveCarObstacleCollision,
+  resolveCarRampWallCollision,
   stepDynamicLetters,
 } from "./carPhysics.ts";
 import { DriftSmokeSystem } from "./smokeSystem.ts";
@@ -24,7 +25,7 @@ import {
   type PaddockSlot,
   type ParkedSlotSummary,
 } from "../types/arena.ts";
-import { publishLiveTelemetry, useArenaStore } from "../store/useArenaStore.ts";
+import { publishLiveMinimap, publishLiveTelemetry, useArenaStore } from "../store/useArenaStore.ts";
 
 function wrapAngle(a: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -123,6 +124,7 @@ export function startArenaEngine(canvas: HTMLCanvasElement): () => void {
   const skidMarks = new SkidMarkSystem(scene, 1600);
   const smokeSystem = new DriftSmokeSystem(scene, 140);
   const portfolioWorld = createPortfolioWorld(scene);
+  store.getState().setMinimapWorldData(portfolioWorld.zones, portfolioWorld.ramps);
 
   const carLabelLookup: Partial<Record<FleetCarId, string>> = Object.fromEntries(
     Object.values(FLEET_META).map((m) => [m.id, m.shortTag])
@@ -319,7 +321,8 @@ export function startArenaEngine(canvas: HTMLCanvasElement): () => void {
     else if (e.code === "KeyC") {
       const idx = (camOrder.indexOf(camMode) + 1) % camOrder.length;
       setCameraMode(camOrder[idx]);
-    } else if (e.key === "1") setCameraMode("topdown");
+    } else if (e.code === "KeyM") store.getState().toggleMinimap();
+    else if (e.key === "1") setCameraMode("topdown");
     else if (e.key === "2") setCameraMode("chase");
     else if (e.key === "3") setCameraMode("tandem");
     else if (e.key === "4") setCameraMode("orbit");
@@ -423,6 +426,11 @@ export function startArenaEngine(canvas: HTMLCanvasElement): () => void {
       impact = Math.max(impact, resolveCarObstacleCollision(playerPhysics, obs));
       resolveCarObstacleCollision(chaseAI, obs);
     }
+    impact = Math.max(
+      impact,
+      resolveCarRampWallCollision(playerPhysics, portfolioWorld.ramps, playerPhysics.pos.y, playerPhysics.onRamp)
+    );
+    resolveCarRampWallCollision(chaseAI, portfolioWorld.ramps, chaseAI.pos.y, chaseAI.onRamp);
     if (impact > 1.8) {
       camShake = Math.max(camShake, Math.min(0.45, impact * 0.032));
     }
@@ -503,8 +511,17 @@ export function startArenaEngine(canvas: HTMLCanvasElement): () => void {
       camera.lookAt(smoothLook);
     }
 
-    // 60 Hz direct DOM pub/sub for SPEED & DRIFT (0 React renders while driving)
+    // 60 Hz direct DOM/canvas pub/sub for SPEED, DRIFT & Mini-Map (0 React renders while driving)
     publishLiveTelemetry(String(playerPhysics.speedKmh), Math.abs(leadTel.yawDeg).toFixed(1));
+    publishLiveMinimap(
+      playerPhysics.pos.x,
+      playerPhysics.pos.z,
+      playerPhysics.heading,
+      chaseAI.pos.x,
+      chaseAI.pos.z,
+      chaseAI.heading,
+      playerPhysics.isAirborne
+    );
 
     // Low-frequency Zustand sync ONLY when badges/zones/open-bay flags actually change
     const badgeStr = playerPhysics.isAirborne

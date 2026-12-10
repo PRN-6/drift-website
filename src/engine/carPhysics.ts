@@ -36,7 +36,7 @@ function evaluateRampSurface(x: number, z: number, ramps: RampDef[]): RampSample
     const lx = dx * leftX + dz * leftZ;
     const lz = dx * fwdX + dz * fwdZ;
 
-    if (Math.abs(lx) <= ramp.halfWidth + 0.35 && lz >= -ramp.halfLength - 0.6 && lz <= ramp.halfLength) {
+    if (Math.abs(lx) <= ramp.halfWidth && lz >= -ramp.halfLength - 0.15 && lz <= ramp.halfLength) {
       const length = ramp.halfLength * 2;
       const u = clamp((lz + ramp.halfLength) / length, 0, 1);
       const { y, slope } = evalRampProfile(u, ramp.height, length);
@@ -49,21 +49,40 @@ function evaluateRampSurface(x: number, z: number, ramps: RampDef[]): RampSample
   return null;
 }
 
-function resolveCarRampWallCollision(car: SimCar, ramps: RampDef[]): number {
+export function resolveCarRampWallCollision(car: SimCar, ramps: RampDef[], prevY: number, wasOnRamp: boolean): number {
+  if (wasOnRamp) return 0;
   let maxImpact = 0;
   for (const ramp of ramps) {
-    const solidStart = -ramp.halfLength + 1.35;
-    const solidHalfLen = (ramp.halfLength - solidStart) * 0.5;
-    const centerOffset = solidStart + solidHalfLen;
     const fwdX = Math.sin(ramp.heading);
     const fwdZ = Math.cos(ramp.heading);
+    const leftX = Math.cos(ramp.heading);
+    const leftZ = -Math.sin(ramp.heading);
+
+    const dx = car.pos.x - ramp.x;
+    const dz = car.pos.z - ramp.z;
+    const lx = dx * leftX + dz * leftZ;
+    const lz = dx * fwdX + dz * fwdZ;
+
+    if (Math.abs(lx) > ramp.halfWidth + 3.2 || lz < -ramp.halfLength - 3.2 || lz > ramp.halfLength + 3.2) {
+      continue;
+    }
+
+    // Allow clean entry straight through the open front mouth
+    const inEntryMouth = lz < -ramp.halfLength + 0.25 && Math.abs(lx) <= ramp.halfWidth - 0.48;
+    if (inEntryMouth) continue;
+
+    // Allow cars flying/landing clearly above the deck surface to pass onto the slope
+    const cz = clamp(lz, -ramp.halfLength, ramp.halfLength);
+    const u = (cz + ramp.halfLength) / (ramp.halfLength * 2);
+    const deckY = evalRampProfile(u, ramp.height, ramp.halfLength * 2).y;
+    if (prevY >= Math.max(0.25, deckY - 0.32) && prevY > 0.25) continue;
 
     const hitWall = resolveCarObstacleCollision(car, {
-      x: ramp.x + fwdX * centerOffset,
-      z: ramp.z + fwdZ * centerOffset,
+      x: ramp.x,
+      z: ramp.z,
       heading: ramp.heading,
-      hx: ramp.halfWidth,
-      hz: solidHalfLen,
+      hx: ramp.halfWidth + 0.06,
+      hz: ramp.halfLength,
       active: true,
     });
     if (hitWall > maxImpact) maxImpact = hitWall;
@@ -351,13 +370,28 @@ function stepVehicleDynamics(
 
   // Resolve 3D ramp surface deck vs solid rear/side hull & parabolic jump flight
   let hit = ramps.length > 0 ? evaluateRampSurface(state.pos.x, state.pos.z, ramps) : null;
-  if (hit && !wasOnRamp && prevY < hit.surfaceY - 0.52) {
-    const wallHit = resolveCarRampWallCollision(state as unknown as SimCar, ramps);
+  let canRideHit = Boolean(
+    hit &&
+      (wasOnRamp ||
+        (prevY >= hit.surfaceY - 0.35 &&
+          (prevY > 0.22 ||
+            (hit.lz < -hit.ramp.halfLength + 2.2 && Math.abs(hit.lx) <= hit.ramp.halfWidth - 0.42))))
+  );
+
+  if (ramps.length > 0 && !canRideHit) {
+    const wallHit = resolveCarRampWallCollision(state as unknown as SimCar, ramps, prevY, wasOnRamp);
     if (wallHit > state.landingImpact) state.landingImpact = wallHit;
-    hit = evaluateRampSurface(state.pos.x, state.pos.z, ramps);
+    if (wallHit > 0) {
+      hit = evaluateRampSurface(state.pos.x, state.pos.z, ramps);
+      canRideHit = Boolean(
+        hit &&
+          prevY >= hit.surfaceY - 0.35 &&
+          (prevY > 0.22 ||
+            (hit.lz < -hit.ramp.halfLength + 2.2 && Math.abs(hit.lx) <= hit.ramp.halfWidth - 0.42))
+      );
+    }
   }
 
-  const canRideHit = Boolean(hit && (wasOnRamp || prevY >= hit.surfaceY - 0.52));
   const floorY = canRideHit && hit ? hit.surfaceY : 0;
 
   if (!wasAirborne) {
@@ -367,8 +401,8 @@ function stepVehicleDynamics(
       state.pos.y = hit.surfaceY;
       state.vy = state.vel.x * hit.slopeX + state.vel.z * hit.slopeZ;
       state._surfaceNormal.lerp(hit.normal, clamp(16 * dt, 0, 1)).normalize();
-    } else if (wasOnRamp && prevY > 0.35 && state.vy > 0.6) {
-      // Launched cleanly off the ramp lip!
+    } else if (wasOnRamp && prevY > 0.26) {
+      // Launched cleanly off the ramp lip or side edge!
       state.isAirborne = true;
       state.onRamp = false;
       state.airTime = 0;
@@ -1172,7 +1206,7 @@ function computeObstacleRepulsion(pos: THREE.Vector3, obstacles: ObstacleOBB[]):
 function getSafeOrbitCenter(playerPos: THREE.Vector3, obstacles: ObstacleOBB[]): THREE.Vector3 {
   _orbitCenter.copy(playerPos);
   for (const obs of obstacles) {
-    if (obs.active === false || !obs.aiKeepOut) continue;
+    if (obs.active === false || (!obs.aiKeepOut && !obs.isRampAvoid)) continue;
     const fwdX = Math.sin(obs.heading);
     const fwdZ = Math.cos(obs.heading);
     const leftX = Math.cos(obs.heading);
