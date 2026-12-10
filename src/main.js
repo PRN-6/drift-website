@@ -491,7 +491,7 @@ async function init() {
       : velSpeed > 1.5
       ? "CRUISING"
       : chaseAI.isDrifting
-      ? "DONUT SHOW"
+      ? chaseAI.showLabel || "DRIFT SHOW"
       : "READY";
     driftBadge.classList.toggle("drifting", playerPhysics.isDrifting || chaseAI.isDrifting);
 

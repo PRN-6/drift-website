@@ -267,6 +267,12 @@ export class PlayerDriftPhysics {
     }
   }
 
+  get showLabel() {
+    if (!this._isDonuting) return null;
+    const labels = ["DONUT DRIFT", "FIGURE-8 DRIFT", "MANJI SWEEP", "DONUT DRIFT"];
+    return labels[this._showIdx] || "DRIFT SHOW";
+  }
+
   toTelemetry() {
     this._quat.setFromAxisAngle(UP, this.heading);
     return {
@@ -313,6 +319,9 @@ export class ChaseDriftAI {
     this._isDonuting = false;
     this._backingOut = false;
     this._donutDir = 1;
+    this._showTimer = 0;
+    this._showIdx = 0; // 0: donut_left, 1: figure8_front, 2: manji_arc, 3: donut_right
+    this._curveU = 0;
     this._quat = new THREE.Quaternion();
     this._tmpTarget = new THREE.Vector3();
     this._tmpDelta = new THREE.Vector3();
@@ -341,6 +350,139 @@ export class ChaseDriftAI {
     this._isDonuting = false;
     this._backingOut = false;
     this._donutDir = 1;
+    this._showTimer = 0;
+    this._showIdx = 0;
+    this._curveU = 0;
+  }
+
+  _evalFrontCurve(u, curveType, player) {
+    const pFwdX = Math.sin(player.heading);
+    const pFwdZ = Math.cos(player.heading);
+    const pLeftX = Math.cos(player.heading);
+    const pLeftZ = -Math.sin(player.heading);
+
+    let lat = 0;
+    let fwd = 12.0;
+    if (curveType === "figure8_front") {
+      // Sweeping Figure-8 crossing cleanly 9.2..16.0m in front of main car's windshield
+      lat = 8.6 * Math.sin(u);
+      fwd = 12.6 + 3.4 * Math.sin(2 * u);
+    } else {
+      // Symmetric kidney-shaped Manji sweep across front horizon (x: +-9.2m, z: 10.3..16.9m)
+      lat = 9.2 * Math.cos(u);
+      fwd = 13.6 + 2.4 * Math.sin(u) + 0.9 * Math.cos(2 * u);
+    }
+
+    return {
+      x: player.pos.x + pLeftX * lat + pFwdX * fwd,
+      z: player.pos.z + pLeftZ * lat + pFwdZ * fwd,
+    };
+  }
+
+  _initCurvePhase(curveType, player) {
+    let bestScore = -Infinity;
+    let bestU = 0;
+    const aiSpeed = this.vel.length();
+    const vx = aiSpeed > 1 ? this.vel.x / aiSpeed : Math.sin(this.heading);
+    const vz = aiSpeed > 1 ? this.vel.z / aiSpeed : Math.cos(this.heading);
+
+    for (let i = 0; i < 32; i++) {
+      const u = (i / 32) * Math.PI * 2;
+      const p0 = this._evalFrontCurve(u, curveType, player);
+      const p1 = this._evalFrontCurve(u + 0.12, curveType, player);
+      const tx = p1.x - p0.x;
+      const tz = p1.z - p0.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const align = (tx / tLen) * vx + (tz / tLen) * vz;
+      const d = Math.hypot(p0.x - this.pos.x, p0.z - this.pos.z);
+      // Prefer points ahead along the car's current momentum vector and clear of the center car
+      const toPtX = p0.x - this.pos.x;
+      const toPtZ = p0.z - this.pos.z;
+      const fwdDot = (toPtX * vx + toPtZ * vz) / Math.max(1.0, d);
+      const score = align * 8.0 + fwdDot * 5.0 - d * 0.35;
+      if (score > bestScore) {
+        bestScore = score;
+        bestU = u;
+      }
+    }
+    this._curveU = bestU;
+  }
+
+  _updateFreestyleCurve(dt, player, curveType, obstacles = []) {
+    // Advance phase monotonically within local window [u - 0.15, u + 0.90] so Figure-8 crossing never flips
+    let bestDist = Infinity;
+    let bestU = this._curveU;
+    for (let i = 0; i <= 14; i++) {
+      const u = this._curveU - 0.15 + (i / 14) * 1.05;
+      const pt = this._evalFrontCurve(u, curveType, player);
+      const d = Math.hypot(pt.x - this.pos.x, pt.z - this.pos.z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestU = u;
+      }
+    }
+    this._curveU = bestU % (Math.PI * 2);
+    if (this._curveU < 0) this._curveU += Math.PI * 2;
+
+    const lookPt = this._evalFrontCurve(this._curveU + 0.48, curveType, player);
+    let dx = lookPt.x - this.pos.x;
+    let dz = lookPt.z - this.pos.z;
+
+    // Main car safety bubble keeps freestyle curves clear of parked main car
+    const pDx = this.pos.x - player.pos.x;
+    const pDz = this.pos.z - player.pos.z;
+    const pDist = Math.hypot(pDx, pDz);
+    if (pDist < 6.8 && pDist > 0.1) {
+      const urx = pDx / pDist;
+      const urz = pDz / pDist;
+      const push = smoothstep(6.8, 4.6, pDist) * 16.0;
+      dx += urx * push;
+      dz += urz * push;
+    }
+    if (obstacles.length > 0) {
+      const avoid = computeObstacleRepulsion(this.pos, obstacles);
+      dx += avoid.x * 6.0;
+      dz += avoid.z * 6.0;
+    }
+
+    const targetBearing = Math.atan2(dx, dz);
+    const aiSpeed = this.vel.length();
+    const velAngle = aiSpeed > 1.8 ? Math.atan2(this.vel.x, this.vel.z) : this.heading;
+    const headingErr = wrapAngle(targetBearing - this.heading);
+    const velErr = wrapAngle(targetBearing - velAngle);
+
+    // Opposite-lock drift steering along sweeping Figure-8 / Manji front arcs
+    const absAiSlip = Math.abs(this.slipAngle);
+    const turnAuthority = 1.0 - smoothstep(0.28, 0.56, absAiSlip);
+    const turnCmd = clamp(velErr * 1.55 + headingErr * 0.25, -0.62, 0.62) * turnAuthority;
+    const counterCmd = clamp(this.slipAngle * 1.15, -0.62, 0.62);
+    const targetWheelAngle = clamp(turnCmd + counterCmd, -0.62, 0.62);
+
+    const diff = targetWheelAngle - this.frontWheelAngle;
+    const maxStep = 10.5 * dt;
+    this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
+    this.steerAngle = this.frontWheelAngle;
+
+    const turnPenalty = smoothstep(0.32, 1.05, Math.abs(velErr));
+    const desiredTotalSpeed = pDist < 6.0 ? 6.8 : 10.2 - 2.2 * turnPenalty;
+    const throttle = clamp((desiredTotalSpeed - aiSpeed) * 0.85, -0.65, 1.0);
+
+    const aiFwdSpeed =
+      this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
+    const kickHandbrake =
+      absAiSlip < 0.25 &&
+      aiFwdSpeed > 7.5 &&
+      Math.abs(velErr) > 0.22 &&
+      Math.abs(velErr) < 0.72 &&
+      pDist > 7.2;
+
+    stepVehicleDynamics(this, dt, throttle, targetWheelAngle, kickHandbrake, {
+      muFront: 2.02,
+      muRear: 0.92,
+      engineForce: 28500,
+      maxSpeed: 22.0,
+      powerOversteerSpeed: 999,
+    });
   }
 
   _updateDonutDrift(dt, player, obstacles = []) {
@@ -359,8 +501,8 @@ export class ChaseDriftAI {
     const radErr = dist - targetRadius;
     const vRadial = this.vel.x * urX + this.vel.z * urZ;
 
-    const closeEscape = smoothstep(6.4, 4.8, dist);
-    const radialPull = clamp(radErr * 0.16 + vRadial * 0.06, -0.44, 0.48) - closeEscape * 1.4;
+    const closeEscape = smoothstep(6.8, 4.8, dist);
+    const radialPull = clamp(radErr * 0.12 + vRadial * 0.14, -0.55, 0.36) - closeEscape * 1.65;
     let desDirX = utX - urX * radialPull;
     let desDirZ = utZ - urZ * radialPull;
 
@@ -443,11 +585,13 @@ export class ChaseDriftAI {
     const playerSpeed = player.vel.length();
     const playerSpinning = Math.abs(player.yawRate) > 0.35;
 
-    // Engage circular donut drift around the main car whenever it sits idle
+    // Engage multi-move freestyle drift show (donuts + front Figure-8 & Manji sweeps) whenever main car is idle
     if (playerSpeed > 1.35 || playerSpinning) {
       if (this._isDonuting) {
         this._isDonuting = false;
         this._backingOut = false;
+        this._showTimer = 0;
+        this._showIdx = 0;
         this.trail = [{ pos: player.pos.clone(), heading: player.heading, slip: 0 }];
         this._lastTrailPos.copy(player.pos);
       }
@@ -456,6 +600,8 @@ export class ChaseDriftAI {
       this._idleTime += dt;
       if (!this._isDonuting && this._idleTime >= 0.45) {
         this._isDonuting = true;
+        this._showTimer = 0;
+        this._showIdx = 0;
         const relX = this.pos.x - player.pos.x;
         const relZ = this.pos.z - player.pos.z;
         const dist = Math.hypot(relX, relZ);
@@ -469,7 +615,40 @@ export class ChaseDriftAI {
     }
 
     if (this._isDonuting) {
-      this._updateDonutDrift(dt, player, obstacles);
+      const moveDurations = [7.5, 10.5, 9.0, 7.5];
+      const moveNames = ["donut_left", "figure8_front", "manji_arc", "donut_right"];
+      this._showTimer += dt;
+      const curMove = moveNames[this._showIdx];
+      const fwdFromPlayer = (this.pos.x - player.pos.x) * pFwdX + (this.pos.z - player.pos.z) * pFwdZ;
+      const velAlongPlayerFwd = this.vel.x * pFwdX + this.vel.z * pFwdZ;
+      // Exit donut cleanly while rushing forward alongside main car (+Z) so car sweeps straight onto front Figure-8!
+      const readyToSwitch =
+        this._showTimer >= moveDurations[this._showIdx] &&
+        (curMove !== "donut_left" ||
+          (fwdFromPlayer > -1.0 && velAlongPlayerFwd > 4.0) ||
+          this._showTimer > 12.5);
+
+      if (readyToSwitch) {
+        this._showTimer = 0;
+        this._showIdx = (this._showIdx + 1) % moveNames.length;
+        const nextMove = moveNames[this._showIdx];
+        if (nextMove === "figure8_front" || nextMove === "manji_arc") {
+          this._initCurvePhase(nextMove, player);
+        } else {
+          // Match car's incoming orbital tangent cleanly instead of cutting sharply across player
+          const relX = this.pos.x - player.pos.x;
+          const relZ = this.pos.z - player.pos.z;
+          const dist = Math.hypot(relX, relZ);
+          const dotT = dist > 0.5 ? this.vel.x * (relZ / dist) + this.vel.z * (-relX / dist) : 1;
+          this._donutDir = dotT >= 0 ? 1 : -1;
+        }
+      }
+      const activeMove = moveNames[this._showIdx];
+      if (activeMove === "figure8_front" || activeMove === "manji_arc") {
+        this._updateFreestyleCurve(dt, player, activeMove, obstacles);
+      } else {
+        this._updateDonutDrift(dt, player, obstacles);
+      }
       return;
     }
 
@@ -539,16 +718,19 @@ export class ChaseDriftAI {
       this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
     const alignCos = Math.cos(headingErr);
 
+    const aiBehindPlayer =
+      (player.pos.x - this.pos.x) * pFwdX + (player.pos.z - this.pos.z) * pFwdZ > 0.0;
+
     let desiredSpeed = 0;
-    if (distToPlayer < 4.9 && playerFwdVel <= 0.2) {
+    if (aiBehindPlayer && distToPlayer < 4.9 && playerFwdVel <= 0.2) {
       desiredSpeed = -4.5;
-    } else if (distToPlayer < 6.2) {
+    } else if (aiBehindPlayer && distToPlayer < 6.2) {
       desiredSpeed = Math.max(0, playerFwdVel * 0.45);
-    } else if (distToPlayer > 6.2 || playerSpeed > 1.2) {
+    } else if (!aiBehindPlayer || distToPlayer > 6.2 || playerSpeed > 1.2) {
       const gapErr = distToPlayer - 7.0;
       const turnPenalty = smoothstep(0.45, 1.25, Math.abs(velErr));
-      const maxCornerSpeed = 48.0 - 28.0 * turnPenalty;
-      const catchup = clamp(gapErr * 3.2, -5.0, 16.0);
+      const maxCornerSpeed = 54.0 - 30.0 * turnPenalty;
+      const catchup = clamp(gapErr * 3.5, -5.0, 22.0);
       desiredSpeed = clamp((playerSpeed + catchup) * (0.45 + 0.55 * Math.max(0, alignCos)), 0, maxCornerSpeed);
     }
 
@@ -566,9 +748,15 @@ export class ChaseDriftAI {
     stepVehicleDynamics(this, dt, throttle, targetWheelAngle, aiHandbrake, {
       muFront: 1.85,
       muRear: player.isDrifting && alignCos > 0.72 && distToPlayer > 7.5 && distToPlayer < 13.0 ? 1.38 : 1.78,
-      engineForce: 25500,
-      maxSpeed: 48.0,
+      engineForce: 28000,
+      maxSpeed: 54.0,
     });
+  }
+
+  get showLabel() {
+    if (!this._isDonuting) return null;
+    const labels = ["DONUT DRIFT", "FIGURE-8 DRIFT", "MANJI SWEEP", "DONUT DRIFT"];
+    return labels[this._showIdx] || "DRIFT SHOW";
   }
 
   toTelemetry() {
