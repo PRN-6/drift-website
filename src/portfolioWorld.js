@@ -8,7 +8,7 @@ const LANDMARK_POS = { x: 10, z: 24 };
 // Oriented -135 deg so flat ground elements read left-to-right and bottom-to-top in the isometric topdown view
 const LANDMARK_HEADING = (-3 * Math.PI) / 4;
 
-const PADDOCK_POS = { x: -21, z: 14 };
+const PADDOCK_POS = { x: -24, z: 15 };
 const PADDOCK_HEADING = (-3 * Math.PI) / 4;
 const BAY_SPACING = 3.20;
 

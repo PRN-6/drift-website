@@ -284,7 +284,7 @@ async function init() {
   // Spawn facing Zone 01 or directly in front of Zone 02 Paddock when ?spawn=paddock is set
   const urlParams = new URLSearchParams(window.location.search);
   if (urlParams.get("spawn") === "paddock") {
-    playerPhysics.reset(-20, 7, -Math.PI / 4);
+    playerPhysics.reset(-23, 6, -Math.PI / 4);
   } else {
     playerPhysics.reset(0, 0, 0);
   }
