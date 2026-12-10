@@ -482,7 +482,9 @@ function mergeStaticBodyMeshes(bodyPivot, gltfScene) {
     if (!obj.visible || !obj.isMesh || !obj.geometry || Array.isArray(obj.material) || !obj.material) return;
     if (obj.isSkinnedMesh) return;
     const mat = obj.material;
-    const key = `${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${obj.renderOrder}`;
+    const attrSig = Object.keys(obj.geometry.attributes).sort().join(",");
+    const idxSig = obj.geometry.index ? 1 : 0;
+    const key = `${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${obj.renderOrder}|${attrSig}|${idxSig}`;
     if (!buckets.has(key)) {
       buckets.set(key, {
         mat,
@@ -506,14 +508,23 @@ function mergeStaticBodyMeshes(bodyPivot, gltfScene) {
   for (const b of buckets.values()) {
     const mergedGeo =
       b.geoms.length === 1 ? b.geoms[0] : mergeGeometries(b.geoms, false);
-    if (!mergedGeo) continue;
-    const mesh = new THREE.Mesh(mergedGeo, b.mat);
-    mesh.castShadow = b.castShadow;
-    mesh.receiveShadow = b.receiveShadow;
-    mesh.renderOrder = b.renderOrder;
-    mergedGroup.add(mesh);
-    if (b.geoms.length > 1) {
-      for (const g of b.geoms) g.dispose();
+    if (mergedGeo) {
+      const mesh = new THREE.Mesh(mergedGeo, b.mat);
+      mesh.castShadow = b.castShadow;
+      mesh.receiveShadow = b.receiveShadow;
+      mesh.renderOrder = b.renderOrder;
+      mergedGroup.add(mesh);
+      if (b.geoms.length > 1) {
+        for (const g of b.geoms) g.dispose();
+      }
+    } else {
+      for (const g of b.geoms) {
+        const mesh = new THREE.Mesh(g, b.mat);
+        mesh.castShadow = b.castShadow;
+        mesh.receiveShadow = b.receiveShadow;
+        mesh.renderOrder = b.renderOrder;
+        mergedGroup.add(mesh);
+      }
     }
   }
 
@@ -716,4 +727,65 @@ export function setupCarRig(gltfScene, name, isLbWorks, maxAnisotropy = 8) {
       }
     },
   };
+}
+
+/**
+ * Lightweight static showroom setup for parked extra cars (lean MeshStandardMaterial + merged static batches + AO pad).
+ */
+export function setupParkedCar(gltfScene, name, maxAnisotropy = 4) {
+  const carRoot = new THREE.Group();
+  carRoot.name = `${name}_ParkedRoot`;
+
+  const bodyPivot = new THREE.Group();
+  bodyPivot.name = `${name}_ParkedBody`;
+  carRoot.add(bodyPivot);
+  bodyPivot.add(gltfScene);
+  carRoot.updateMatrixWorld(true);
+
+  const bbox = new THREE.Box3().setFromObject(gltfScene);
+  gltfScene.position.y -= bbox.min.y;
+  carRoot.updateMatrixWorld(true);
+
+  const size = new THREE.Vector3();
+  bbox.getSize(size);
+  carRoot.add(createContactShadowMesh(size));
+
+  const matCache = new Map();
+  gltfScene.traverse((obj) => {
+    if (!obj.isMesh) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const joinedNames = mats.map((m) => m?.name || "").join(" ");
+    obj.castShadow = shouldMeshCastShadow(joinedNames);
+    obj.receiveShadow = false;
+
+    const converted = mats.map((m) => {
+      if (!m) return m;
+      if (matCache.has(m.uuid)) return matCache.get(m.uuid);
+
+      const nameLow = (m.name || "").toLowerCase();
+      const isTire = /tyre|tire|rubber/.test(nameLow);
+      const isGlass = /glass|window/.test(nameLow);
+      const result = tuneStandard(
+        m,
+        isTire
+          ? { roughness: 0.84, metalness: 0.02, envMapIntensity: 0.5 }
+          : isGlass
+          ? { roughness: 0.06, metalness: 0.1, envMapIntensity: 1.85 }
+          : {
+              roughness: Math.min(m.roughness ?? 0.35, 0.42),
+              envMapIntensity: Math.max(m.envMapIntensity ?? 1.0, 1.45),
+            }
+      );
+      if (result && result.isMeshStandardMaterial) {
+        applyTextureAnisotropy(result, maxAnisotropy);
+      }
+      matCache.set(m.uuid, result);
+      return result;
+    });
+
+    obj.material = Array.isArray(obj.material) ? converted : converted[0];
+  });
+
+  mergeStaticBodyMeshes(bodyPivot, gltfScene);
+  return { name, root: carRoot, size };
 }

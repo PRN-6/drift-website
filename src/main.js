@@ -3,7 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 import "./styles.css";
-import { setupCarRig } from "./carRig.js";
+import { setupCarRig, setupParkedCar } from "./carRig.js";
 import {
   PlayerDriftPhysics,
   ChaseDriftAI,
@@ -258,6 +258,19 @@ async function init() {
   loaderBar.style.width = "100%";
   loaderStatus.textContent = "Ready to drive!";
   setTimeout(() => loaderEl.classList.add("done"), 200);
+
+  // Stream extra parked cars asynchronously in background so startup stays instant
+  Promise.allSettled(
+    portfolioWorld.parkedSlots.map(async (slot) => {
+      const gltf = await loadModel(slot.url);
+      const parked = setupParkedCar(gltf.scene, slot.id, maxAnisotropy);
+      parked.root.position.set(slot.worldX, 0, slot.worldZ);
+      parked.root.rotation.y = slot.heading;
+      slot.obstacle.hx = parked.size.x * 0.48;
+      slot.obstacle.hz = parked.size.z * 0.48;
+      portfolioWorld.group.add(parked.root);
+    })
+  );
 
   // ---------------------------------------------------------------------------
   // Keyboard Input (WASD + Arrow Keys + Space Drift + C Cam + R Reset)
