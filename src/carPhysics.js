@@ -356,42 +356,54 @@ export class ChaseDriftAI {
   }
 
   _computePlayerSafetyAvoidance(player, allowCloseFollow = false) {
+    // Predict player position slightly ahead when player is actively driving/turning
+    const leadT = Math.min(0.38, player.vel.length() * 0.025);
+    const pPredX = player.pos.x + player.vel.x * leadT;
+    const pPredZ = player.pos.z + player.vel.z * leadT;
+
     const relX = this.pos.x - player.pos.x;
     const relZ = this.pos.z - player.pos.z;
     const dist = Math.hypot(relX, relZ);
     const urX = dist > 0.15 ? relX / dist : 0;
     const urZ = dist > 0.15 ? relZ / dist : -1;
 
+    const relPredX = this.pos.x - pPredX;
+    const relPredZ = this.pos.z - pPredZ;
+    const distToPredPlayer = Math.hypot(relPredX, relPredZ);
+
     const rvx = this.vel.x - player.vel.x;
     const rvz = this.vel.z - player.vel.z;
     const closingSpeed = -(rvx * urX + rvz * urZ);
     const rvSq = rvx * rvx + rvz * rvz;
 
-    const tca = clamp((closingSpeed * dist) / Math.max(0.25, rvSq), 0, 1.05);
+    const tca = clamp((closingSpeed * dist) / Math.max(0.25, rvSq), 0, 1.25);
     const predX = relX + rvx * tca;
     const predZ = relZ + rvz * tca;
     const predDist = Math.hypot(predX, predZ);
 
-    const minClear = allowCloseFollow ? 6.6 : 7.4;
-    const proxDanger = smoothstep(minClear, 4.9, dist);
+    // Trigger avoidance smoothly well before reaching 4.81m bumper-to-bumper contact range
+    const minClear = allowCloseFollow ? 7.2 : 7.6;
+    const hardFloor = allowCloseFollow ? 5.5 : 5.8;
+    const effDist = Math.min(dist, distToPredPlayer);
+    const proxDanger = smoothstep(minClear, hardFloor, effDist);
     const predDanger =
-      smoothstep(minClear - 0.2, 4.8, predDist) * smoothstep(1.2, 4.2, closingSpeed);
+      smoothstep(minClear + 0.8, hardFloor, predDist) * smoothstep(1.0, 3.8, closingSpeed);
     const danger = Math.max(proxDanger, predDanger);
 
     // Choose tangential escape direction matching current angular momentum around main car
     const angMom = relZ * rvx - relX * rvz;
-    const sideSign = Math.abs(angMom) > 0.5 ? (angMom >= 0 ? 1 : -1) : this._donutDir;
+    const sideSign = Math.abs(angMom) > 0.4 ? (angMom >= 0 ? 1 : -1) : this._donutDir;
     const utX = sideSign * urZ;
     const utZ = -sideSign * urX;
 
-    const evadeX = urX * 1.45 + utX * 1.25;
-    const evadeZ = urZ * 1.45 + utZ * 1.25;
+    const evadeX = urX * 1.75 + utX * 1.30;
+    const evadeZ = urZ * 1.75 + utZ * 1.30;
 
     let speedCap = 999;
-    if (dist < 5.7 && closingSpeed > 1.2) {
-      speedCap = 3.2;
-    } else if (danger > 0.30 && closingSpeed > 2.0) {
-      speedCap = 8.2 - danger * 3.8;
+    if (dist < 6.0 && closingSpeed > 0.6) {
+      speedCap = 1.8;
+    } else if (danger > 0.25 && closingSpeed > 1.4) {
+      speedCap = Math.max(3.5, 9.2 - danger * 6.2);
     }
 
     return { danger, evadeX, evadeZ, closingSpeed, dist, predDist, speedCap };
@@ -474,8 +486,8 @@ export class ChaseDriftAI {
     const safety = this._computePlayerSafetyAvoidance(player, false);
     if (safety.danger > 0.02) {
       const targetLen = Math.hypot(dx, dz) || 1;
-      dx += safety.evadeX * safety.danger * Math.max(6.0, targetLen * 1.35);
-      dz += safety.evadeZ * safety.danger * Math.max(6.0, targetLen * 1.35);
+      dx += safety.evadeX * safety.danger * Math.max(8.5, targetLen * 1.85);
+      dz += safety.evadeZ * safety.danger * Math.max(8.5, targetLen * 1.85);
     }
     if (obstacles.length > 0) {
       const avoid = computeObstacleRepulsion(this.pos, obstacles);
@@ -489,36 +501,38 @@ export class ChaseDriftAI {
     const headingErr = wrapAngle(targetBearing - this.heading);
     const velErr = wrapAngle(targetBearing - velAngle);
 
-    // Opposite-lock drift steering along sweeping Figure-8 / Manji front arcs
+    // Opposite-lock drift steering along sweeping Figure-8 / Manji front arcs; restores full evade authority on danger
     const absAiSlip = Math.abs(this.slipAngle);
-    const turnAuthority = 1.0 - smoothstep(0.28, 0.56, absAiSlip) * (1.0 - safety.danger * 0.65);
-    const turnCmd = clamp(velErr * 1.55 + headingErr * 0.25, -0.62, 0.62) * turnAuthority;
-    const counterCmd = clamp(this.slipAngle * 1.15, -0.62, 0.62);
+    const turnAuthority = 1.0 - smoothstep(0.28, 0.56, absAiSlip) * (1.0 - safety.danger * 0.85);
+    const steerGain = 1.55 + safety.danger * 0.65;
+    const turnCmd = clamp(velErr * steerGain + headingErr * (0.25 + safety.danger * 0.35), -0.62, 0.62) * turnAuthority;
+    const counterCmd = clamp(this.slipAngle * (1.15 - safety.danger * 0.45), -0.62, 0.62);
     const targetWheelAngle = clamp(turnCmd + counterCmd, -0.62, 0.62);
 
     const diff = targetWheelAngle - this.frontWheelAngle;
-    const maxStep = 10.5 * dt;
+    const maxStep = 11.5 * dt;
     this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
     this.steerAngle = this.frontWheelAngle;
 
     const turnPenalty = smoothstep(0.32, 1.05, Math.abs(velErr));
-    let desiredTotalSpeed = safety.dist < 6.4 ? 6.8 : 10.2 - 2.2 * turnPenalty;
+    let desiredTotalSpeed = safety.dist < 6.8 ? 6.4 : 10.2 - 2.2 * turnPenalty;
     desiredTotalSpeed = Math.min(desiredTotalSpeed, safety.speedCap);
-    const throttle = clamp((desiredTotalSpeed - aiSpeed) * 0.85, -0.85, 1.0);
+    const throttle = clamp((desiredTotalSpeed - aiSpeed) * 0.90, -1.0, 1.0);
 
     const aiFwdSpeed =
       this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
     const kickHandbrake =
-      safety.danger < 0.15 &&
-      absAiSlip < 0.25 &&
-      aiFwdSpeed > 7.5 &&
-      Math.abs(velErr) > 0.22 &&
-      Math.abs(velErr) < 0.72 &&
+      safety.danger < 0.14 &&
+      absAiSlip < 0.30 &&
+      aiFwdSpeed > 6.8 &&
+      Math.abs(velErr) > 0.20 &&
+      Math.abs(velErr) < 0.78 &&
       safety.dist > 7.4;
 
+    const curveEvadeGrip = smoothstep(0.18, 0.55, safety.danger);
     stepVehicleDynamics(this, dt, throttle, targetWheelAngle, kickHandbrake, {
-      muFront: 2.02,
-      muRear: safety.danger > 0.25 ? 1.45 : 0.92,
+      muFront: 2.02 + curveEvadeGrip * 0.14,
+      muRear: 0.84 + curveEvadeGrip * 1.05,
       engineForce: 28500,
       maxSpeed: 22.0,
       powerOversteerSpeed: 999,
@@ -536,19 +550,19 @@ export class ChaseDriftAI {
     const utX = this._donutDir * urZ;
     const utZ = -this._donutDir * urX;
 
-    // Target orbital drift circle (~8.4m) with predictive avoidance around main car
-    const targetRadius = 8.4;
+    // Target orbital drift circle (~9.0m) with predictive avoidance around main car
+    const targetRadius = 9.0;
     const radErr = dist - targetRadius;
     const vRadial = this.vel.x * urX + this.vel.z * urZ;
 
     const safety = this._computePlayerSafetyAvoidance(player, false);
-    const closeEscape = smoothstep(7.2, 5.2, dist);
-    const radialPull = clamp(radErr * 0.12 + vRadial * 0.14, -0.55, 0.36) - closeEscape * 1.75;
+    const closeEscape = smoothstep(7.6, 5.4, dist);
+    const radialPull = clamp(radErr * 0.12 + vRadial * 0.14, -0.58, 0.36) - closeEscape * 1.95;
     let desDirX = utX - urX * radialPull;
     let desDirZ = utZ - urZ * radialPull;
     if (safety.danger > 0.02) {
-      desDirX += safety.evadeX * safety.danger * 1.8;
-      desDirZ += safety.evadeZ * safety.danger * 1.8;
+      desDirX += safety.evadeX * safety.danger * 2.4;
+      desDirZ += safety.evadeZ * safety.danger * 2.4;
     }
 
     const avoid = computeObstacleRepulsion(this.pos, obstacles);
@@ -570,9 +584,9 @@ export class ChaseDriftAI {
     const driftEngaged =
       smoothstep(3.5, 6.0, aiSpeed) * (1.0 - smoothstep(0.55, 1.05, Math.abs(velErr)));
 
-    const slipHoldStrength = 1.0 - smoothstep(0.15, 0.65, safety.danger);
+    const slipHoldStrength = 1.0 - smoothstep(0.18, 0.52, safety.danger);
     const targetYawRate = this._donutDir * (aiSpeed / Math.max(4.8, dist));
-    const orbitSteer = velErr * (1.35 + safety.danger * 0.65);
+    const orbitSteer = velErr * (1.35 + safety.danger * 0.85);
     const slipHold = (this.slipAngle - targetSlip) * 1.05 * driftEngaged * slipHoldStrength;
     const yawHold = -(this.yawRate - targetYawRate) * 0.25 * driftEngaged * slipHoldStrength;
     const rawSteer = orbitSteer + slipHold + yawHold;
@@ -585,7 +599,7 @@ export class ChaseDriftAI {
         : clamp(rawSteer, -0.62, 0.62);
 
     const diff = targetWheelAngle - this.frontWheelAngle;
-    const maxStep = 11.0 * dt;
+    const maxStep = 11.5 * dt;
     this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
     this.steerAngle = this.frontWheelAngle;
 
@@ -593,34 +607,35 @@ export class ChaseDriftAI {
     const aiFwdSpeed =
       this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
 
-    if (dist < 5.7 && toCenterDot > 0.2 && aiSpeed < 3.6) {
+    if (dist < 6.0 && toCenterDot > 0.15 && aiSpeed < 4.5) {
       this._backingOut = true;
-    } else if (dist >= 7.4 || toCenterDot <= 0.0) {
+    } else if (dist >= 7.6 || toCenterDot <= -0.1) {
       this._backingOut = false;
     }
 
     let throttle;
     let kickHandbrake = false;
     if (this._backingOut) {
-      const targetRev = -4.2;
+      const targetRev = -4.8;
       throttle = clamp((targetRev - aiFwdSpeed) * 0.95, -1.0, 0.5);
     } else {
       let desiredTotalSpeed =
-        dist < 6.4 ? 6.8 : clamp(11.3 - radErr * 0.95 - vRadial * 0.35, 8.0, 13.8);
+        dist < 6.8 ? 6.6 : clamp(11.4 - radErr * 0.95 - vRadial * 0.35, 8.0, 13.8);
       desiredTotalSpeed = Math.min(desiredTotalSpeed, safety.speedCap);
       const speedErr = desiredTotalSpeed - aiSpeed;
-      throttle = clamp(speedErr * 0.85, -0.85, 1.0);
+      throttle = clamp(speedErr * 0.90, -1.0, 1.0);
       kickHandbrake =
-        safety.danger < 0.15 &&
+        safety.danger < 0.14 &&
         absAiSlip < 0.38 &&
         aiSpeed > 6.5 &&
-        dist > 6.8 &&
+        dist > 7.4 &&
         Math.abs(velErr) < 0.5;
     }
 
+    const donutEvadeGrip = smoothstep(0.18, 0.55, safety.danger);
     stepVehicleDynamics(this, dt, throttle, targetWheelAngle, kickHandbrake, {
-      muFront: 2.02,
-      muRear: safety.danger > 0.25 ? 1.48 : 0.85,
+      muFront: 2.02 + donutEvadeGrip * 0.14,
+      muRear: 0.84 + donutEvadeGrip * 1.05,
       engineForce: 28500,
       maxSpeed: 22.0,
       powerOversteerSpeed: 999,
@@ -739,8 +754,8 @@ export class ChaseDriftAI {
     const distToTarget = this._tmpDelta.length();
     const chaseSafety = this._computePlayerSafetyAvoidance(player, true);
     if (chaseSafety.danger > 0.02) {
-      this._tmpDelta.x += chaseSafety.evadeX * chaseSafety.danger * Math.max(4.5, distToTarget * 1.15);
-      this._tmpDelta.z += chaseSafety.evadeZ * chaseSafety.danger * Math.max(4.5, distToTarget * 1.15);
+      this._tmpDelta.x += chaseSafety.evadeX * chaseSafety.danger * Math.max(7.5, distToTarget * 1.75);
+      this._tmpDelta.z += chaseSafety.evadeZ * chaseSafety.danger * Math.max(7.5, distToTarget * 1.75);
     }
     if (obstacles.length > 0 && distToTarget > 0.4) {
       const avoid = computeObstacleRepulsion(this.pos, obstacles);
@@ -756,59 +771,65 @@ export class ChaseDriftAI {
     const headingErr = wrapAngle(targetBearing - this.heading);
     const velErr = wrapAngle(targetBearing - velAngle);
 
-    // Steering stays locked on player's path; counter-steer always protects against spinouts above 18 deg
+    // Steering stays locked on player's path, restoring full grip authority whenever safety danger spikes
     const absAiSlip = Math.abs(this.slipAngle);
-    const turnAuthority = 1.0 - smoothstep(0.28, 0.56, absAiSlip) * (1.0 - chaseSafety.danger * 0.5);
-    const turnCmd = clamp(velErr * 1.45 + headingErr * 0.45, -0.62, 0.62) * turnAuthority;
-    const counterCmd = clamp(this.slipAngle * 1.15, -0.62, 0.62);
+    const turnAuthority = 1.0 - smoothstep(0.28, 0.56, absAiSlip) * (1.0 - chaseSafety.danger * 0.85);
+    const steerGain = 1.45 + chaseSafety.danger * 0.75;
+    const turnCmd = clamp(velErr * steerGain + headingErr * (0.45 + chaseSafety.danger * 0.35), -0.62, 0.62) * turnAuthority;
+    const counterCmd = clamp(this.slipAngle * (1.15 - chaseSafety.danger * 0.45), -0.62, 0.62);
     const targetWheelAngle = clamp(turnCmd + counterCmd, -0.62, 0.62);
 
     const diff = targetWheelAngle - this.frontWheelAngle;
-    const maxStep = 8.5 * dt;
+    const maxStep = 9.5 * dt;
     this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
     this.steerAngle = this.frontWheelAngle;
 
-    // Speed control maintains ~7.2m tandem spacing and peels/brakes cleanly if main car slows abruptly
+    // Speed control maintains ~7.6m tandem spacing and peels/brakes cleanly if main car slows or crosses
     const aiFwdSpeed =
       this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
     const alignCos = Math.cos(headingErr);
 
     const aiBehindPlayer =
       (player.pos.x - this.pos.x) * pFwdX + (player.pos.z - this.pos.z) * pFwdZ > 0.0;
+    const toPlayerX = (player.pos.x - this.pos.x) / Math.max(0.5, distToPlayer);
+    const toPlayerZ = (player.pos.z - this.pos.z) / Math.max(0.5, distToPlayer);
+    const noseFacingPlayer =
+      Math.sin(this.heading) * toPlayerX + Math.cos(this.heading) * toPlayerZ;
 
     let desiredSpeed = 0;
-    if (aiBehindPlayer && distToPlayer < 5.3 && playerFwdVel <= 0.2) {
-      desiredSpeed = -4.5;
-    } else if (aiBehindPlayer && distToPlayer < 6.4) {
-      desiredSpeed = Math.max(0, playerFwdVel * 0.42);
-    } else if (!aiBehindPlayer || distToPlayer > 6.2 || playerSpeed > 1.2) {
-      const gapErr = distToPlayer - 7.4;
+    if (distToPlayer < 5.8 && noseFacingPlayer > 0.25 && chaseSafety.closingSpeed > -0.5) {
+      // Back out cleanly whenever close and pointing at main car from ANY angle
+      desiredSpeed = -5.0;
+    } else if (aiBehindPlayer && distToPlayer < 6.8) {
+      desiredSpeed = Math.max(0, playerFwdVel * 0.38);
+    } else if (!aiBehindPlayer || distToPlayer > 6.5 || playerSpeed > 1.2) {
+      const gapErr = distToPlayer - 7.6;
       const turnPenalty = smoothstep(0.45, 1.25, Math.abs(velErr));
       const maxCornerSpeed = 54.0 - 30.0 * turnPenalty;
       const catchup = clamp(gapErr * 3.5, -5.0, 22.0);
       desiredSpeed = clamp((playerSpeed + catchup) * (0.45 + 0.55 * Math.max(0, alignCos)), 0, maxCornerSpeed);
     }
-    if (chaseSafety.danger > 0.25 && chaseSafety.closingSpeed > 1.8) {
-      desiredSpeed = Math.min(desiredSpeed, Math.max(0, playerFwdVel + 2.5 - chaseSafety.danger * 6.5));
+    if (chaseSafety.danger > 0.15 && chaseSafety.closingSpeed > 1.2) {
+      desiredSpeed = Math.min(desiredSpeed, Math.max(-2.0, playerFwdVel + 1.8 - chaseSafety.danger * 8.5));
     }
 
     const speedErr = desiredSpeed - aiFwdSpeed;
-    const throttle = clamp(speedErr * 0.65, -1.0, 1.0);
+    const throttle = clamp(speedErr * 0.72, -1.0, 1.0);
 
     const aiHandbrake =
-      chaseSafety.danger < 0.15 &&
+      chaseSafety.danger < 0.08 &&
       absAiSlip < 0.14 &&
       aiFwdSpeed > 12.0 &&
       alignCos > 0.82 &&
-      distToPlayer > 8.0 &&
+      distToPlayer > 8.4 &&
       player.isDrifting &&
       Math.abs(velErr) > 0.20;
 
     stepVehicleDynamics(this, dt, throttle, targetWheelAngle, aiHandbrake, {
-      muFront: 1.85,
+      muFront: chaseSafety.danger > 0.15 ? 2.10 : 1.85,
       muRear:
-        chaseSafety.danger > 0.25
-          ? 1.78
+        chaseSafety.danger > 0.15
+          ? 1.92
           : player.isDrifting && alignCos > 0.72 && distToPlayer > 7.5 && distToPlayer < 13.0
           ? 1.38
           : 1.78,
