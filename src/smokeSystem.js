@@ -124,7 +124,8 @@ export class DriftSmokeSystem {
     geo.setAttribute("aInstPos", this.posAttr);
     geo.setAttribute("aSRA", this.sraAttr);
     geo.setAttribute("aLife", this.lifeAttr);
-    geo.instanceCount = maxParticles;
+    geo.instanceCount = 0;
+    this.geometry = geo;
 
     this.material = new THREE.ShaderMaterial({
       transparent: true,
@@ -219,7 +220,7 @@ export class DriftSmokeSystem {
 
           vec2 centered = vLocalUv * 2.0 - 1.0;
           float verticalGrad = clamp(centered.y * 0.5 + 0.5, 0.0, 1.0);
-          float lightSide = clamp(dot(normalize(vec3(centered, 0.85)), normalize(uSunDir)) * 0.5 + 0.5, 0.0, 1.0);
+          float lightSide = clamp(dot(normalize(vec3(centered, 0.85)), uSunDir) * 0.5 + 0.5, 0.0, 1.0);
 
           float thickness = clamp(macro * 0.72 + (1.0 - verticalGrad) * 0.28, 0.0, 1.0);
           float sunLit = clamp(lightSide * 0.56 + verticalGrad * 0.30 + ridge * 0.28 - thickness * 0.32, 0.0, 1.0);
@@ -263,7 +264,8 @@ export class DriftSmokeSystem {
       });
     }
 
-    this.cursor = 0;
+    this.activeCount = 0;
+    this.overwriteCursor = 0;
     this._emitAccum = 0;
     this._time = 0;
     this._tmpWorld = new THREE.Vector3();
@@ -274,31 +276,33 @@ export class DriftSmokeSystem {
   }
 
   clear() {
-    for (let i = 0; i < this.maxParticles; i++) {
-      this.pool[i].active = false;
-      this.scaleRotAlpha[i * 4 + 2] = 0;
-    }
-    this.sraAttr.needsUpdate = true;
+    this.activeCount = 0;
+    this.overwriteCursor = 0;
+    this.geometry.instanceCount = 0;
   }
 
-  _spawnPuff(params) {
-    const p = this.pool[this.cursor];
-    this.cursor = (this.cursor + 1) % this.maxParticles;
+  _spawnPuff(px, py, pz, vx, vy, vz, life, startScale, endScale, peakOpacity, brakeScatter, densityBias, curlAmp) {
+    let p;
+    if (this.activeCount < this.maxParticles) {
+      p = this.pool[this.activeCount++];
+    } else {
+      p = this.pool[this.overwriteCursor];
+      this.overwriteCursor = (this.overwriteCursor + 1) % this.maxParticles;
+    }
 
-    p.active = true;
-    p.pos.copy(params.pos);
-    p.vel.copy(params.vel);
+    p.pos.set(px, py, pz);
+    p.vel.set(vx, vy, vz);
     p.age = 0;
-    p.life = params.life;
+    p.life = life;
     p.rot = Math.random() * Math.PI * 2;
     p.rotVel = (Math.random() - 0.5) * 1.65;
-    p.startScale = params.startScale;
-    p.endScale = params.endScale;
-    p.peakOpacity = params.peakOpacity;
+    p.startScale = startScale;
+    p.endScale = endScale;
+    p.peakOpacity = peakOpacity;
     p.tile = Math.floor(Math.random() * 4);
-    p.brakeScatter = params.brakeScatter;
-    p.densityBias = params.densityBias;
-    p.curlAmp = params.curlAmp;
+    p.brakeScatter = brakeScatter;
+    p.densityBias = densityBias;
+    p.curlAmp = curlAmp;
     p.curlFreq = 1.8 + Math.random() * 1.4;
     p.phase = Math.random() * Math.PI * 2;
   }
@@ -324,52 +328,44 @@ export class DriftSmokeSystem {
 
       this._tmpWorld.set(0, -w.radius * 0.58, -0.32);
       w.steerPivot.localToWorld(this._tmpWorld);
-      this._tmpWorld.y = Math.max(0.14, this._tmpWorld.y);
+      const baseY = Math.max(0.14, this._tmpWorld.y);
 
       // Tight wheel-arch burnout jet trailing neatly behind rear wheel
       const jetBack = 2.4 + intensity * 3.8;
       const wheelKickOut = sideSign * (0.35 + Math.random() * 0.65);
-      this._spawnPuff({
-        pos: new THREE.Vector3(
-          this._tmpWorld.x + (Math.random() - 0.5) * 0.12,
-          this._tmpWorld.y + 0.03,
-          this._tmpWorld.z + (Math.random() - 0.5) * 0.12
-        ),
-        vel: new THREE.Vector3(
-          vx * 0.36 - fwdX * jetBack + leftX * wheelKickOut + (Math.random() - 0.5) * 0.65,
-          0.32 + Math.random() * 0.35,
-          vz * 0.36 - fwdZ * jetBack + leftZ * wheelKickOut + (Math.random() - 0.5) * 0.65
-        ),
-        life: 0.72 + Math.random() * 0.38,
-        startScale: 0.30 + Math.random() * 0.14,
-        endScale: 1.55 + Math.random() * 0.70,
-        peakOpacity: (0.42 + Math.random() * 0.14) * Math.min(1, intensity * 1.1),
-        brakeScatter: braking * 0.9,
-        densityBias: 0.85,
-        curlAmp: 0.55,
-      });
+      this._spawnPuff(
+        this._tmpWorld.x + (Math.random() - 0.5) * 0.12,
+        baseY + 0.03,
+        this._tmpWorld.z + (Math.random() - 0.5) * 0.12,
+        vx * 0.36 - fwdX * jetBack + leftX * wheelKickOut + (Math.random() - 0.5) * 0.65,
+        0.32 + Math.random() * 0.35,
+        vz * 0.36 - fwdZ * jetBack + leftZ * wheelKickOut + (Math.random() - 0.5) * 0.65,
+        0.72 + Math.random() * 0.38,
+        0.30 + Math.random() * 0.14,
+        1.55 + Math.random() * 0.70,
+        (0.42 + Math.random() * 0.14) * Math.min(1, intensity * 1.1),
+        braking * 0.9,
+        0.85,
+        0.55
+      );
 
       // Secondary curling slipstream wisp (compact scale keeps cars & ground text cleanly visible)
       if (intensity > 0.32) {
-        this._spawnPuff({
-          pos: new THREE.Vector3(
-            this._tmpWorld.x + (Math.random() - 0.5) * 0.22,
-            this._tmpWorld.y + 0.08,
-            this._tmpWorld.z + (Math.random() - 0.5) * 0.22
-          ),
-          vel: new THREE.Vector3(
-            vx * 0.22 - fwdX * (1.0 + intensity * 1.6) + leftX * sideSign * 0.28 + (Math.random() - 0.5) * 0.85,
-            0.48 + Math.random() * 0.42,
-            vz * 0.22 - fwdZ * (1.0 + intensity * 1.6) + leftZ * sideSign * 0.28 + (Math.random() - 0.5) * 0.85
-          ),
-          life: 1.05 + Math.random() * 0.52,
-          startScale: 0.44 + Math.random() * 0.20,
-          endScale: 2.25 + Math.random() * 0.95,
-          peakOpacity: (0.30 + Math.random() * 0.12) * Math.min(1, intensity),
-          brakeScatter: braking * 0.42,
-          densityBias: 0.40,
-          curlAmp: 0.85,
-        });
+        this._spawnPuff(
+          this._tmpWorld.x + (Math.random() - 0.5) * 0.22,
+          baseY + 0.08,
+          this._tmpWorld.z + (Math.random() - 0.5) * 0.22,
+          vx * 0.22 - fwdX * (1.0 + intensity * 1.6) + leftX * sideSign * 0.28 + (Math.random() - 0.5) * 0.85,
+          0.48 + Math.random() * 0.42,
+          vz * 0.22 - fwdZ * (1.0 + intensity * 1.6) + leftZ * sideSign * 0.28 + (Math.random() - 0.5) * 0.85,
+          1.05 + Math.random() * 0.52,
+          0.44 + Math.random() * 0.20,
+          2.25 + Math.random() * 0.95,
+          (0.30 + Math.random() * 0.12) * Math.min(1, intensity),
+          braking * 0.42,
+          0.40,
+          0.85
+        );
       }
     }
   }
@@ -383,36 +379,41 @@ export class DriftSmokeSystem {
       maxIntensity = Math.max(maxIntensity, tel?.smoke ?? 0);
     }
 
-    const emitInterval = maxIntensity > 0.6 ? 0.042 : 0.056;
-    this._emitAccum += dt;
-    while (this._emitAccum >= emitInterval) {
-      this._emitAccum -= emitInterval;
-      for (const [carRig, telemetry] of activeCars) {
-        this.emitFromRearTires(carRig, telemetry);
+    if (maxIntensity > 0.08) {
+      const emitInterval = maxIntensity > 0.6 ? 0.048 : 0.062;
+      this._emitAccum += dt;
+      while (this._emitAccum >= emitInterval) {
+        this._emitAccum -= emitInterval;
+        for (const [carRig, telemetry] of activeCars) {
+          this.emitFromRearTires(carRig, telemetry);
+        }
       }
+    } else {
+      this._emitAccum = 0;
+    }
+
+    if (this.activeCount === 0) {
+      if (this.geometry.instanceCount !== 0) {
+        this.geometry.instanceCount = 0;
+      }
+      return;
     }
 
     const drag = Math.exp(-1.8 * dt);
     const riseDrag = Math.exp(-1.6 * dt);
-    for (let i = 0; i < this.maxParticles; i++) {
+    for (let i = 0; i < this.activeCount; i++) {
       const p = this.pool[i];
-      const i3 = i * 3;
-      const i4 = i * 4;
-
-      if (!p.active) {
-        this.scaleRotAlpha[i4 + 2] = 0;
-        continue;
-      }
-
       p.age += dt;
       if (p.age >= p.life) {
-        p.active = false;
-        this.scaleRotAlpha[i4 + 2] = 0;
+        // O(1) swap-remove keeps active particles densely packed in [0..activeCount-1]
+        const last = --this.activeCount;
+        this.pool[i] = this.pool[last];
+        this.pool[last] = p;
+        i--;
         continue;
       }
 
       const t = p.age / p.life;
-
       const eddyX = Math.sin(this._time * p.curlFreq + p.phase) * p.curlAmp * dt;
       const eddyZ = Math.cos(this._time * p.curlFreq * 0.87 + p.phase) * p.curlAmp * dt;
       p.vel.x = p.vel.x * drag + eddyX;
@@ -429,6 +430,8 @@ export class DriftSmokeSystem {
       const fadeOut = Math.pow(1 - t, 1.55);
       const opacity = p.peakOpacity * fadeIn * fadeOut;
 
+      const i3 = i * 3;
+      const i4 = i * 4;
       this.posData[i3 + 0] = p.pos.x;
       this.posData[i3 + 1] = p.pos.y;
       this.posData[i3 + 2] = p.pos.z;
@@ -444,8 +447,11 @@ export class DriftSmokeSystem {
       this.lifeData[i4 + 3] = p.phase;
     }
 
-    this.posAttr.needsUpdate = true;
-    this.sraAttr.needsUpdate = true;
-    this.lifeAttr.needsUpdate = true;
+    this.geometry.instanceCount = this.activeCount;
+    if (this.activeCount > 0) {
+      this.posAttr.needsUpdate = true;
+      this.sraAttr.needsUpdate = true;
+      this.lifeAttr.needsUpdate = true;
+    }
   }
 }

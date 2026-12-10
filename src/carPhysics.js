@@ -12,6 +12,47 @@ function wrapAngle(a) {
   return a;
 }
 
+function createTelemetryState() {
+  return {
+    pos: [0, 0, 0],
+    vel: [0, 0, 0],
+    heading: 0,
+    speedKmh: 0,
+    quat: [0, 0, 0, 1],
+    yawDeg: 0,
+    steerRad: 0,
+    spinDist: 0,
+    rollRad: 0,
+    pitchRad: 0,
+    smoke: 0,
+    braking: false,
+  };
+}
+
+function writeTelemetryState(state) {
+  state._quat.setFromAxisAngle(UP, state.heading);
+  const t = state._telemetry;
+  t.pos[0] = state.pos.x;
+  t.pos[1] = state.pos.y;
+  t.pos[2] = state.pos.z;
+  t.vel[0] = state.vel.x;
+  t.vel[2] = state.vel.z;
+  t.heading = state.heading;
+  t.speedKmh = state.speedKmh;
+  t.quat[0] = state._quat.x;
+  t.quat[1] = state._quat.y;
+  t.quat[2] = state._quat.z;
+  t.quat[3] = state._quat.w;
+  t.yawDeg = (state.slipAngle * 180) / Math.PI;
+  t.steerRad = state.steerAngle;
+  t.spinDist = state.spinDist;
+  t.rollRad = state.rollRad;
+  t.pitchRad = state.pitchRad;
+  t.smoke = state.smokeIntensity;
+  t.braking = state.isBraking;
+  return t;
+}
+
 function smoothstep(e0, e1, x) {
   const t = clamp((x - e0) / (e1 - e0), 0, 1);
   return t * t * (3 - 2 * t);
@@ -202,6 +243,7 @@ export class PlayerDriftPhysics {
     this.isBraking = false;
 
     this._quat = new THREE.Quaternion();
+    this._telemetry = createTelemetryState();
   }
 
   reset(x = 0, z = 0, heading = 0) {
@@ -274,21 +316,7 @@ export class PlayerDriftPhysics {
   }
 
   toTelemetry() {
-    this._quat.setFromAxisAngle(UP, this.heading);
-    return {
-      pos: [this.pos.x, this.pos.y, this.pos.z],
-      vel: [this.vel.x, 0, this.vel.z],
-      heading: this.heading,
-      speedKmh: this.speedKmh,
-      quat: [this._quat.x, this._quat.y, this._quat.z, this._quat.w],
-      yawDeg: (this.slipAngle * 180) / Math.PI,
-      steerRad: this.steerAngle,
-      spinDist: this.spinDist,
-      rollRad: this.rollRad,
-      pitchRad: this.pitchRad,
-      smoke: this.smokeIntensity,
-      braking: this.isBraking,
-    };
+    return writeTelemetryState(this);
   }
 }
 
@@ -323,6 +351,7 @@ export class ChaseDriftAI {
     this._showIdx = 0; // 0: donut_left, 1: figure8_front, 2: manji_arc, 3: donut_right
     this._curveU = 0;
     this._quat = new THREE.Quaternion();
+    this._telemetry = createTelemetryState();
     this._tmpTarget = new THREE.Vector3();
     this._tmpDelta = new THREE.Vector3();
   }
@@ -845,21 +874,7 @@ export class ChaseDriftAI {
   }
 
   toTelemetry() {
-    this._quat.setFromAxisAngle(UP, this.heading);
-    return {
-      pos: [this.pos.x, this.pos.y, this.pos.z],
-      vel: [this.vel.x, 0, this.vel.z],
-      heading: this.heading,
-      speedKmh: this.speedKmh,
-      quat: [this._quat.x, this._quat.y, this._quat.z, this._quat.w],
-      yawDeg: (this.slipAngle * 180) / Math.PI,
-      steerRad: this.steerAngle,
-      spinDist: this.spinDist,
-      rollRad: this.rollRad,
-      pitchRad: this.pitchRad,
-      smoke: this.smokeIntensity,
-      braking: this.isBraking,
-    };
+    return writeTelemetryState(this);
   }
 }
 
@@ -1030,6 +1045,11 @@ export function resolveCarObstacleCollision(car, obs) {
 function resolveCarLetterCollision(car, letter) {
   const carHx = car instanceof ChaseDriftAI ? 1.02 : 1.06;
   const carHz = car instanceof ChaseDriftAI ? 2.36 : 2.45;
+  const dx = car.pos.x - letter.pos.x;
+  const dz = car.pos.z - letter.pos.z;
+  const maxReach = carHz + carHx + letter.hx + letter.hz;
+  if (dx * dx + dz * dz > maxReach * maxReach) return 0;
+
   const sep = findSatSeparation(
     car.pos.x,
     car.pos.z,

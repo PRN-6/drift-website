@@ -99,7 +99,7 @@ function createStudioEnvironment(renderer) {
  * Subtle fine-troweled seamless architectural studio floor texture (roughness & micro-bump).
  */
 function createStudioFloorRoughnessMap(maxAnisotropy) {
-  const size = 256;
+  const size = 128;
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -128,7 +128,7 @@ function createStudioFloorRoughnessMap(maxAnisotropy) {
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
-  tex.anisotropy = Math.min(maxAnisotropy, 16);
+  tex.anisotropy = Math.min(maxAnisotropy, 4);
   tex.needsUpdate = true;
   return tex;
 }
@@ -145,11 +145,11 @@ async function init() {
     antialias: true,
     powerPreference: "high-performance",
   });
-  const pixelRatio = Math.min(window.devicePixelRatio, 2);
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.AgXToneMapping;
   renderer.toneMappingExposure = 0.94;
 
@@ -181,15 +181,15 @@ async function init() {
   const sunLight = new THREE.DirectionalLight(0xfff8ee, 1.88);
   sunLight.position.set(22, 36, 18);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(1024, 1024);
   sunLight.shadow.camera.near = 2;
-  sunLight.shadow.camera.far = 120;
-  sunLight.shadow.camera.left = -30;
-  sunLight.shadow.camera.right = 30;
-  sunLight.shadow.camera.top = 30;
-  sunLight.shadow.camera.bottom = -30;
-  sunLight.shadow.bias = -0.00035;
-  sunLight.shadow.normalBias = 0.018;
+  sunLight.shadow.camera.far = 110;
+  sunLight.shadow.camera.left = -20;
+  sunLight.shadow.camera.right = 20;
+  sunLight.shadow.camera.top = 20;
+  sunLight.shadow.camera.bottom = -20;
+  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.normalBias = 0.02;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -205,10 +205,8 @@ async function init() {
   planeGeo.rotateX(-Math.PI / 2);
   const planeMat = new THREE.MeshStandardMaterial({
     color: 0xf7f8fb,
-    roughness: 0.92,
+    roughness: 0.91,
     roughnessMap: floorRoughMap,
-    bumpMap: floorRoughMap,
-    bumpScale: 0.006,
     metalness: 0.02,
     envMapIntensity: 0.45,
   });
@@ -225,8 +223,8 @@ async function init() {
   scene.add(grid);
 
   // Tire skid marks, compact volumetric shader drift smoke, and 3D Portfolio Landmarks
-  const skidMarks = new SkidMarkSystem(scene, 2800);
-  const smokeSystem = new DriftSmokeSystem(scene, 240);
+  const skidMarks = new SkidMarkSystem(scene, 1600);
+  const smokeSystem = new DriftSmokeSystem(scene, 140);
   const portfolioWorld = createPortfolioWorld(scene);
 
   // Load both GT-R 3D models
@@ -274,20 +272,48 @@ async function init() {
     handbrake: document.getElementById("key-space"),
   };
 
+  const inputState = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    handbrake: false,
+  };
+  const lastKeys = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    handbrake: false,
+  };
+
   function getInput() {
-    const input = {
-      forward: keys.has("KeyW") || keys.has("ArrowUp"),
-      backward: keys.has("KeyS") || keys.has("ArrowDown"),
-      left: keys.has("KeyA") || keys.has("ArrowLeft"),
-      right: keys.has("KeyD") || keys.has("ArrowRight"),
-      handbrake: keys.has("Space"),
-    };
-    keyChips.forward?.classList.toggle("active", input.forward);
-    keyChips.backward?.classList.toggle("active", input.backward);
-    keyChips.left?.classList.toggle("active", input.left);
-    keyChips.right?.classList.toggle("active", input.right);
-    keyChips.handbrake?.classList.toggle("active", input.handbrake);
-    return input;
+    inputState.forward = keys.has("KeyW") || keys.has("ArrowUp");
+    inputState.backward = keys.has("KeyS") || keys.has("ArrowDown");
+    inputState.left = keys.has("KeyA") || keys.has("ArrowLeft");
+    inputState.right = keys.has("KeyD") || keys.has("ArrowRight");
+    inputState.handbrake = keys.has("Space");
+    if (inputState.forward !== lastKeys.forward) {
+      lastKeys.forward = inputState.forward;
+      keyChips.forward?.classList.toggle("active", inputState.forward);
+    }
+    if (inputState.backward !== lastKeys.backward) {
+      lastKeys.backward = inputState.backward;
+      keyChips.backward?.classList.toggle("active", inputState.backward);
+    }
+    if (inputState.left !== lastKeys.left) {
+      lastKeys.left = inputState.left;
+      keyChips.left?.classList.toggle("active", inputState.left);
+    }
+    if (inputState.right !== lastKeys.right) {
+      lastKeys.right = inputState.right;
+      keyChips.right?.classList.toggle("active", inputState.right);
+    }
+    if (inputState.handbrake !== lastKeys.handbrake) {
+      lastKeys.handbrake = inputState.handbrake;
+      keyChips.handbrake?.classList.toggle("active", inputState.handbrake);
+    }
+    return inputState;
   }
 
   let camMode = "topdown"; // topdown | chase | tandem | orbit
@@ -347,7 +373,7 @@ async function init() {
   window.addEventListener("blur", () => keys.clear());
 
   window.addEventListener("resize", () => {
-    const pr = Math.min(window.devicePixelRatio, 2);
+    const pr = Math.min(window.devicePixelRatio || 1, 1.5);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(pr);
@@ -372,10 +398,27 @@ async function init() {
   const smoothLook = new THREE.Vector3(0, 0.4, -2.2);
   const camYawBlend = { value: 0 };
   const tmpDelta = new THREE.Vector3();
+  const tmpShift = new THREE.Vector3();
+  const shadowMid = new THREE.Vector3();
   const sunOffset = new THREE.Vector3(22, 36, 18);
   const rimOffset = new THREE.Vector3(-22, 16, -24);
   smokeSystem.setSunDirection(sunOffset);
   let camShake = 0;
+
+  let lastSpeedStr = "";
+  let lastSlipStr = "";
+  let lastBadgeStr = "";
+  let lastDriftingFlag = false;
+  let lastAtZoneFlag = false;
+  let lastZoneCodeStr = "";
+  let lastZoneNameStr = "";
+  let lastZoneDistStr = "";
+
+  const carPairs = [
+    [playerRig, null],
+    [chaseRig, null],
+  ];
+  const simCars = [playerPhysics, chaseAI];
 
   function wrapAngle(a) {
     while (a > Math.PI) a -= Math.PI * 2;
@@ -391,7 +434,7 @@ async function init() {
     playerPhysics.update(dt, input);
     chaseAI.update(dt, playerPhysics, portfolioWorld.obstacles);
     let impact = resolveCarCollision(playerPhysics, chaseAI);
-    const { playerImpact } = stepDynamicLetters(dt, portfolioWorld.letters, [playerPhysics, chaseAI]);
+    const { playerImpact } = stepDynamicLetters(dt, portfolioWorld.letters, simCars);
     impact = Math.max(impact, playerImpact);
     for (const obs of portfolioWorld.obstacles) {
       impact = Math.max(impact, resolveCarObstacleCollision(playerPhysics, obs));
@@ -407,19 +450,19 @@ async function init() {
     playerRig.applyTelemetry(leadTel, dt);
     chaseRig.applyTelemetry(chaseTel, dt);
 
-    // Keep shadow map frustum & rim fill locked tightly around both cars
-    sunLight.target.position.copy(playerPhysics.pos);
-    sunLight.position.copy(playerPhysics.pos).add(sunOffset);
-    rimLight.target.position.copy(playerPhysics.pos);
-    rimLight.position.copy(playerPhysics.pos).add(rimOffset);
+    // Center shadow frustum halfway between both cars so crisp 1024px shadow box always frames both
+    shadowMid.copy(playerPhysics.pos).add(chaseAI.pos).multiplyScalar(0.5);
+    sunLight.target.position.copy(shadowMid);
+    sunLight.position.copy(shadowMid).add(sunOffset);
+    rimLight.target.position.copy(shadowMid);
+    rimLight.position.copy(shadowMid).add(rimOffset);
 
     // Skid marks & volumetric drift smoke
     skidMarks.recordCar(playerRig, leadTel.smoke, leadTel.braking);
     skidMarks.recordCar(chaseRig, chaseTel.smoke, chaseTel.braking);
-    smokeSystem.update(dt, [
-      [playerRig, leadTel],
-      [chaseRig, chaseTel],
-    ]);
+    carPairs[0][1] = leadTel;
+    carPairs[1][1] = chaseTel;
+    smokeSystem.update(dt, carPairs);
 
     // Smooth camera follow (blends heading + velocity direction so drifts look epic!)
     const velSpeed = playerPhysics.vel.length();
@@ -431,9 +474,9 @@ async function init() {
 
     if (camMode === "orbit") {
       const anchor = tmpDelta.copy(playerPhysics.pos).setY(0.75);
-      const shift = anchor.clone().sub(lastOrbitTarget);
-      camera.position.add(shift);
-      orbitControls.target.add(shift);
+      tmpShift.copy(anchor).sub(lastOrbitTarget);
+      camera.position.add(tmpShift);
+      orbitControls.target.add(tmpShift);
       lastOrbitTarget.copy(anchor);
       orbitControls.update();
     } else {
@@ -487,26 +530,55 @@ async function init() {
       camera.lookAt(smoothLook);
     }
 
-    // Minimal HUD readout
-    telSpeed.textContent = String(playerPhysics.speedKmh);
-    telSlip.textContent = Math.abs(leadTel.yawDeg).toFixed(1);
-    driftBadge.textContent = playerPhysics.isDrifting
+    // Minimal HUD readout (dirty-checked to prevent 60Hz DOM reflows)
+    const speedStr = String(playerPhysics.speedKmh);
+    if (speedStr !== lastSpeedStr) {
+      lastSpeedStr = speedStr;
+      telSpeed.textContent = speedStr;
+    }
+    const slipStr = Math.abs(leadTel.yawDeg).toFixed(1);
+    if (slipStr !== lastSlipStr) {
+      lastSlipStr = slipStr;
+      telSlip.textContent = slipStr;
+    }
+    const badgeStr = playerPhysics.isDrifting
       ? "TANDEM DRIFT"
       : velSpeed > 1.5
       ? "CRUISING"
       : chaseAI.isDrifting
       ? chaseAI.showLabel || "DRIFT SHOW"
       : "READY";
-    driftBadge.classList.toggle("drifting", playerPhysics.isDrifting || chaseAI.isDrifting);
+    if (badgeStr !== lastBadgeStr) {
+      lastBadgeStr = badgeStr;
+      driftBadge.textContent = badgeStr;
+    }
+    const driftingFlag = Boolean(playerPhysics.isDrifting || chaseAI.isDrifting);
+    if (driftingFlag !== lastDriftingFlag) {
+      lastDriftingFlag = driftingFlag;
+      driftBadge.classList.toggle("drifting", driftingFlag);
+    }
 
     const prox = portfolioWorld.evaluateProximity(playerPhysics.pos);
     if (zonePill) {
       const targetZone = prox.activeZone || prox.nearest;
-      zonePill.classList.toggle("at-zone", Boolean(prox.activeZone));
-      if (zoneCode) zoneCode.textContent = `ZONE ${targetZone.code}`;
-      if (zoneName) zoneName.textContent = targetZone.title;
-      if (zoneDist) {
-        zoneDist.textContent = prox.activeZone ? "AT LANDMARK" : `${prox.distToNearest} m ahead`;
+      const atZoneFlag = Boolean(prox.activeZone);
+      if (atZoneFlag !== lastAtZoneFlag) {
+        lastAtZoneFlag = atZoneFlag;
+        zonePill.classList.toggle("at-zone", atZoneFlag);
+      }
+      const codeStr = `ZONE ${targetZone.code}`;
+      if (zoneCode && codeStr !== lastZoneCodeStr) {
+        lastZoneCodeStr = codeStr;
+        zoneCode.textContent = codeStr;
+      }
+      if (zoneName && targetZone.title !== lastZoneNameStr) {
+        lastZoneNameStr = targetZone.title;
+        zoneName.textContent = targetZone.title;
+      }
+      const distStr = atZoneFlag ? "AT LANDMARK" : `${prox.distToNearest} m ahead`;
+      if (zoneDist && distStr !== lastZoneDistStr) {
+        lastZoneDistStr = distStr;
+        zoneDist.textContent = distStr;
       }
     }
 

@@ -32,6 +32,7 @@ export class SkidMarkSystem {
     this.geometry.setAttribute("aAlpha", this.alphaAttr);
     this.geometry.setAttribute("uv", this.uvAttr);
     this.geometry.setIndex(indices);
+    this.geometry.setDrawRange(0, 0);
 
     this.material = new THREE.ShaderMaterial({
       transparent: true,
@@ -97,6 +98,7 @@ export class SkidMarkSystem {
   clear() {
     this.cursor = 0;
     this.count = 0;
+    this.geometry.setDrawRange(0, 0);
     this.alphaAttr.array.fill(0);
     this.alphaAttr.needsUpdate = true;
     this._lastPoints.clear();
@@ -146,6 +148,7 @@ export class SkidMarkSystem {
 
     this.cursor = (this.cursor + 1) % this.maxSegments;
     this.count = Math.min(this.maxSegments, this.count + 1);
+    this.geometry.setDrawRange(0, this.count * 6);
     this.posAttr.needsUpdate = true;
     this.alphaAttr.needsUpdate = true;
     this.uvAttr.needsUpdate = true;

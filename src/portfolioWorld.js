@@ -8,18 +8,18 @@ const LANDMARK_POS = { x: 10, z: 24 };
 const LANDMARK_HEADING = (-3 * Math.PI) / 4;
 
 function createZonePadTexture(label, accentSub) {
-  const w = 1024;
-  const h = 512;
+  const w = 512;
+  const h = 256;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, w, h);
 
-  ctx.strokeStyle = "rgba(15, 20, 28, 0.20)";
-  ctx.lineWidth = 5;
-  const pad = 26;
-  const bLen = 64;
+  ctx.strokeStyle = "rgba(15, 20, 28, 0.22)";
+  ctx.lineWidth = 3;
+  const pad = 14;
+  const bLen = 34;
   ctx.beginPath();
   ctx.moveTo(pad, pad + bLen);
   ctx.lineTo(pad, pad);
@@ -35,19 +35,19 @@ function createZonePadTexture(label, accentSub) {
   ctx.lineTo(w - pad, h - pad - bLen);
   ctx.stroke();
 
-  ctx.fillStyle = "rgba(15, 19, 28, 0.45)";
-  ctx.font = "600 24px 'JetBrains Mono', monospace";
+  ctx.fillStyle = "rgba(15, 19, 28, 0.48)";
+  ctx.font = "600 13px 'JetBrains Mono', monospace";
   ctx.textAlign = "left";
-  ctx.fillText(label, pad + 26, h - 42);
+  ctx.fillText(label, pad + 14, h - 22);
 
-  ctx.fillStyle = "rgba(214, 52, 24, 0.72)";
-  ctx.font = "600 24px 'JetBrains Mono', monospace";
+  ctx.fillStyle = "rgba(214, 52, 24, 0.74)";
+  ctx.font = "600 13px 'JetBrains Mono', monospace";
   ctx.textAlign = "right";
-  ctx.fillText(accentSub, w - pad - 26, h - 42);
+  ctx.fillText(accentSub, w - pad - 14, h - 22);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
 }
@@ -78,11 +78,11 @@ function buildRowLetterBodies(font, text, size, height, rowOffsetZ, mat, parentG
       font,
       size,
       depth: height,
-      curveSegments: 10,
+      curveSegments: 5,
       bevelEnabled: true,
       bevelThickness: bevel,
       bevelSize,
-      bevelSegments: 3,
+      bevelSegments: 1,
     });
     // Lay thick 3D letter flat face-up on floor: +X right, -Z letter up, +Y extrude height upward
     geo.rotateX(-Math.PI / 2);
@@ -183,14 +183,12 @@ export function createPortfolioWorld(scene) {
 
   const font = new FontLoader().parse(boldFontData);
 
-  // Satin matte obsidian black material: thick 3D sides + crisp beveled highlights + deep black face
-  const letterBlackMat = new THREE.MeshPhysicalMaterial({
+  // Satin matte obsidian black material: fast standard PBR without expensive clearcoat overhead
+  const letterBlackMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(0x050608),
-    metalness: 0.10,
-    roughness: 0.56,
-    clearcoat: 0.24,
-    clearcoatRoughness: 0.28,
-    envMapIntensity: 0.65,
+    metalness: 0.14,
+    roughness: 0.48,
+    envMapIntensity: 0.75,
   });
 
   // Chunky ~0.72m tall beveled flat blocks (hood/fender height of GT-Rs for satisfying smashing!)
@@ -286,6 +284,7 @@ export function createPortfolioWorld(scene) {
     },
   ];
 
+  let lastAtZone = false;
   return {
     group,
     letters,
@@ -319,7 +318,11 @@ export function createPortfolioWorld(scene) {
           activeZone = z;
         }
       }
-      padMat.opacity = activeZone ? 1.0 : 0.78;
+      const atZone = Boolean(activeZone);
+      if (atZone !== lastAtZone) {
+        lastAtZone = atZone;
+        padMat.opacity = atZone ? 1.0 : 0.78;
+      }
       return { nearest, distToNearest: Math.round(nearestDist), activeZone };
     },
   };

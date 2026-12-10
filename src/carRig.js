@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 /**
  * Find object by exact name or sanitized fallback (handles GLTFLoader colon sanitization).
@@ -27,26 +28,23 @@ const TEXTURE_SLOTS = [
 
 function applyTextureAnisotropy(mat, maxAnisotropy) {
   if (!mat) return;
-  const targetAniso = Math.max(1, Math.min(maxAnisotropy, 16));
+  const targetAniso = Math.max(1, Math.min(maxAnisotropy, 4));
   for (const slot of TEXTURE_SLOTS) {
     const tex = mat[slot];
-    if (tex && tex.isTexture && tex.anisotropy < targetAniso) {
+    if (tex && tex.isTexture && tex.anisotropy !== targetAniso) {
       tex.anisotropy = targetAniso;
     }
   }
 }
 
-/**
- * Upgrade a MeshStandardMaterial to MeshPhysicalMaterial with clearcoat while keeping maps.
- */
-function upgradeToPhysical(mat, overrides) {
+function cloneMaterialAs(MaterialCtor, mat, overrides) {
   if (!mat || !mat.isMeshStandardMaterial) return mat;
-  if (mat.isMeshPhysicalMaterial) {
+  if (mat.constructor === MaterialCtor) {
     Object.assign(mat, overrides);
     mat.needsUpdate = true;
     return mat;
   }
-  const phys = new THREE.MeshPhysicalMaterial({
+  const copy = new MaterialCtor({
     name: mat.name,
     color: mat.color.clone(),
     map: mat.map,
@@ -68,8 +66,24 @@ function upgradeToPhysical(mat, overrides) {
     depthWrite: mat.depthWrite,
     side: mat.side,
   });
-  Object.assign(phys, overrides);
-  phys.needsUpdate = true;
+  Object.assign(copy, overrides);
+  copy.needsUpdate = true;
+  return copy;
+}
+
+/**
+ * Convert heavy GLB MeshPhysicalMaterial instances down to lean MeshStandardMaterial.
+ */
+function tuneStandard(mat, overrides) {
+  return cloneMaterialAs(THREE.MeshStandardMaterial, mat, overrides);
+}
+
+/**
+ * Upgrade a MeshStandardMaterial to MeshPhysicalMaterial with clearcoat while keeping maps.
+ */
+function upgradeToPhysical(mat, overrides) {
+  const phys = cloneMaterialAs(THREE.MeshPhysicalMaterial, mat, overrides);
+  if (phys) phys.userData._keepPhysical = true;
   return phys;
 }
 
@@ -151,16 +165,34 @@ function createContactShadowMesh(carSize) {
   return mesh;
 }
 
+function shouldMeshCastShadow(matNames) {
+  return !/interior|int_color|engine|mat0|mm_sw|caliper|calliper|rotor|badge|grille|window|glass|light|emiss|red_galass|material_23|chassis/i.test(
+    matNames
+  );
+}
+
+function shouldMeshReceiveShadow(matNames) {
+  return /painta|coloured_material|mm_ext1|carbon|chassis/i.test(matNames) &&
+    !/interior|engine|window|glass|light/i.test(matNames);
+}
+
 function enhanceCarMaterials(root, isLbWorks, maxAnisotropy) {
   const matCache = new Map();
   const brakeMaterials = [];
 
   root.traverse((obj) => {
     if (!obj.isMesh) return;
-    obj.castShadow = true;
-    obj.receiveShadow = true;
 
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const joinedNames = mats.map((m) => m?.name || "").join(" ");
+    if (/enginea|engine_geo/i.test(`${obj.name} ${joinedNames}`)) {
+      // Enclosed engine bay mesh is completely occluded under the solid closed hood
+      obj.visible = false;
+      return;
+    }
+    obj.castShadow = shouldMeshCastShadow(joinedNames);
+    obj.receiveShadow = shouldMeshReceiveShadow(joinedNames);
+
     const upgraded = mats.map((m) => {
       if (!m) return m;
       if (matCache.has(m.uuid)) return matCache.get(m.uuid);
@@ -171,131 +203,112 @@ function enhanceCarMaterials(root, isLbWorks, maxAnisotropy) {
 
       if (isLbWorks) {
         if (name.includes("painta") || name.includes("coloured_material")) {
-          // Deep metallic clearcoat pearl automotive lacquer
+          // Deep metallic clearcoat pearl automotive lacquer (without expensive iridescence branch)
           result = upgradeToPhysical(m, {
             clearcoat: 1.0,
             clearcoatRoughness: 0.025,
             ior: 1.54,
             specularIntensity: 1.0,
             roughness: 0.13,
-            metalness: 0.52,
-            iridescence: 0.14,
-            iridescenceIOR: 1.32,
-            iridescenceThicknessMinimum: 120,
-            iridescenceThicknessMaximum: 320,
+            metalness: 0.54,
             envMapIntensity: 2.05,
           });
         } else if (name.includes("carbon1")) {
-          // High-gloss resin-cleared CFRP aero weave
-          result = upgradeToPhysical(m, {
-            clearcoat: 0.95,
-            clearcoatRoughness: 0.045,
-            roughness: 0.22,
-            metalness: 0.28,
-            normalScale: new THREE.Vector2(1.25, 1.25),
+          result = tuneStandard(m, {
+            roughness: 0.20,
+            metalness: 0.30,
+            normalScale: new THREE.Vector2(1.2, 1.2),
             envMapIntensity: 1.65,
           });
         } else if (name.includes("speculartinta")) {
-          // Dark satin titanium / metallic chrome trim
-          result = upgradeToPhysical(m, {
-            clearcoat: 0.65,
-            clearcoatRoughness: 0.06,
-            metalness: 0.96,
-            roughness: 0.08,
+          result = tuneStandard(m, {
+            metalness: 0.94,
+            roughness: 0.09,
             envMapIntensity: 1.85,
           });
         } else if (name.includes("badgeb")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             metalness: 0.95,
-            roughness: 0.1,
-            clearcoat: 0.8,
+            roughness: 0.10,
             alphaTest: 0.15,
-            envMapIntensity: 1.95,
+            envMapIntensity: 1.9,
           });
         } else if (name.includes("3dwheel3a_details")) {
-          // Multi-spoke forged rims, tires, and vented rotors
-          result = upgradeToPhysical(m, {
-            clearcoat: 0.35,
-            clearcoatRoughness: 0.12,
+          result = tuneStandard(m, {
             roughness: 0.28,
             metalness: 0.56,
             normalScale: new THREE.Vector2(1.15, 1.15),
-            envMapIntensity: 1.55,
+            envMapIntensity: 1.5,
           });
         } else if (name.includes("calliperanodised") || name.includes("caliper_color")) {
-          // Metallic anodized Brembo brake calipers
-          result = upgradeToPhysical(m, {
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.04,
+          result = tuneStandard(m, {
             metalness: 0.78,
-            roughness: 0.16,
-            envMapIntensity: 1.75,
+            roughness: 0.18,
+            envMapIntensity: 1.7,
           });
         } else if (name.includes("interiorb") || name.includes("int_color") || name.includes("enginea")) {
-          // Fix CSR2 specular-alpha export on cabin/engine trim so seats & dash look solid leather/carbon
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             roughness: 0.66,
             metalness: 0.14,
             emissive: m.emissiveMap ? m.emissive.clone() : new THREE.Color(0x000000),
             emissiveIntensity: m.emissiveMap ? 0.45 : 0.0,
-            envMapIntensity: 0.9,
+            envMapIntensity: 0.85,
           });
         } else if (name.includes("red_galass")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             color: new THREE.Color(0x990408),
             emissive: new THREE.Color(0xff1408),
             emissiveIntensity: 2.2,
-            roughness: 0.06,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.02,
+            roughness: 0.08,
             transparent: true,
             opacity: 0.92,
-            envMapIntensity: 1.8,
+            envMapIntensity: 1.6,
           });
           result.userData.baseEmissive = 2.2;
           result.userData.brakeEmissive = 8.4;
           brakeMaterials.push(result);
         } else if (name.includes("lightc")) {
-          m.emissive = new THREE.Color(0xfff7ea);
-          m.emissiveIntensity = 3.6;
-          m.roughness = 0.12;
-          m.metalness = 0.85;
+          result = tuneStandard(m, {
+            emissive: new THREE.Color(0xfff7ea),
+            emissiveIntensity: 3.6,
+            roughness: 0.12,
+            metalness: 0.85,
+          });
         } else if (name.includes("windowa")) {
           result = upgradeToPhysical(m, {
             color: new THREE.Color(0x090d14),
-            roughness: 0.015,
+            roughness: 0.02,
             metalness: 0.08,
             clearcoat: 1.0,
-            clearcoatRoughness: 0.01,
+            clearcoatRoughness: 0.015,
             ior: 1.52,
             reflectivity: 1.0,
             transparent: true,
             opacity: 0.64,
-            envMapIntensity: 2.35,
+            envMapIntensity: 2.25,
           });
         } else if (name.includes("light_glass")) {
           result = upgradeToPhysical(m, {
             color: new THREE.Color(0xe6effa),
-            roughness: 0.015,
+            roughness: 0.02,
             metalness: 0.04,
             clearcoat: 1.0,
-            clearcoatRoughness: 0.01,
+            clearcoatRoughness: 0.015,
             ior: 1.55,
             reflectivity: 1.0,
             transparent: true,
             opacity: 0.25,
-            envMapIntensity: 2.2,
+            envMapIntensity: 2.1,
           });
         } else if (name.includes("grille")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             roughness: 0.32,
             metalness: 0.72,
-            envMapIntensity: 1.35,
+            envMapIntensity: 1.3,
           });
         }
       } else {
         if (name.includes("mm_ext1")) {
-          // 2011 GT1 #22 endurance livery clearcoat lacquer
           result = upgradeToPhysical(m, {
             clearcoat: 1.0,
             clearcoatRoughness: 0.045,
@@ -306,74 +319,63 @@ function enhanceCarMaterials(root, isLbWorks, maxAnisotropy) {
             envMapIntensity: 1.85,
           });
         } else if (name.includes("mm_tyre")) {
-          // Crucial realism fix: GLB exported tires at 0.626 metalness; convert to matte racing rubber!
-          result = upgradeToPhysical(m, {
-            roughness: 0.78,
+          // Crucial realism fix: GLB exported tires metallic; convert to matte racing rubber without costly sheen BRDF
+          result = tuneStandard(m, {
+            roughness: 0.82,
             metalness: 0.02,
-            sheen: 0.18,
-            sheenColor: new THREE.Color(0x323741),
-            sheenRoughness: 0.88,
             envMapIntensity: 0.45,
           });
         } else if (name.includes("mm_wheel")) {
-          // Forged magnesium racing wheels
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             metalness: 0.9,
             roughness: 0.16,
-            clearcoat: 0.65,
-            clearcoatRoughness: 0.08,
-            envMapIntensity: 1.85,
-          });
-        } else if (name.includes("mm_rotor")) {
-          // Carbon-steel vented brake discs
-          result = upgradeToPhysical(m, {
-            metalness: 0.95,
-            roughness: 0.22,
             envMapIntensity: 1.75,
           });
-        } else if (name.includes("mm_misc_012")) {
-          // Anodized racing brake calipers
-          result = upgradeToPhysical(m, {
-            metalness: 0.8,
-            roughness: 0.18,
-            clearcoat: 0.85,
-            clearcoatRoughness: 0.06,
+        } else if (name.includes("mm_rotor")) {
+          result = tuneStandard(m, {
+            metalness: 0.94,
+            roughness: 0.22,
             envMapIntensity: 1.65,
           });
+        } else if (name.includes("mm_misc_012")) {
+          result = tuneStandard(m, {
+            metalness: 0.8,
+            roughness: 0.2,
+            envMapIntensity: 1.55,
+          });
         } else if (name.includes("carbon")) {
-          result = upgradeToPhysical(m, {
-            clearcoat: 0.9,
-            clearcoatRoughness: 0.06,
+          result = tuneStandard(m, {
             roughness: 0.22,
-            metalness: 0.26,
-            normalScale: new THREE.Vector2(1.25, 1.25),
-            envMapIntensity: 1.6,
+            metalness: 0.28,
+            normalScale: new THREE.Vector2(1.2, 1.2),
+            envMapIntensity: 1.55,
           });
         } else if (name.includes("mm_mat05") || name.includes("mm_mat07") || name.includes("mm_chassis1")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             metalness: name.includes("chassis") ? 0.22 : 0.06,
             roughness: name.includes("chassis") ? 0.62 : 0.78,
-            sheen: name.includes("chassis") ? 0.0 : 0.22,
-            sheenRoughness: 0.86,
             envMapIntensity: 0.75,
           });
         } else if (name.includes("material_23")) {
-          m.emissive = new THREE.Color(0xfff7ea);
-          m.emissiveIntensity = 4.0;
+          result = tuneStandard(m, {
+            emissive: new THREE.Color(0xfff7ea),
+            emissiveIntensity: 4.0,
+          });
         } else if (name.includes("emiss_g")) {
-          m.emissive = new THREE.Color(0xff1a0c);
-          m.emissiveIntensity = 2.4;
-          m.userData.baseEmissive = 2.4;
-          m.userData.brakeEmissive = 8.8;
-          brakeMaterials.push(m);
+          result = tuneStandard(m, {
+            emissive: new THREE.Color(0xff1a0c),
+            emissiveIntensity: 2.4,
+          });
+          result.userData.baseEmissive = 2.4;
+          result.userData.brakeEmissive = 8.8;
+          brakeMaterials.push(result);
         } else if (name.includes("light_glass1")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             color: new THREE.Color(0x9e0508),
             emissive: new THREE.Color(0xff1608),
             emissiveIntensity: 2.0,
-            roughness: 0.06,
-            clearcoat: 1.0,
-            envMapIntensity: 1.75,
+            roughness: 0.08,
+            envMapIntensity: 1.65,
           });
           result.userData.baseEmissive = 2.0;
           result.userData.brakeEmissive = 8.2;
@@ -381,40 +383,45 @@ function enhanceCarMaterials(root, isLbWorks, maxAnisotropy) {
         } else if (name.includes("mm_windows1")) {
           result = upgradeToPhysical(m, {
             color: new THREE.Color(0x090d14),
-            roughness: 0.015,
+            roughness: 0.02,
             metalness: 0.08,
             clearcoat: 1.0,
-            clearcoatRoughness: 0.01,
+            clearcoatRoughness: 0.015,
             ior: 1.52,
             reflectivity: 1.0,
             transparent: true,
             opacity: 0.62,
-            envMapIntensity: 2.35,
+            envMapIntensity: 2.25,
           });
         } else if (name.includes("light_glass")) {
           result = upgradeToPhysical(m, {
             color: new THREE.Color(0xe6effa),
-            roughness: 0.015,
+            roughness: 0.02,
             metalness: 0.04,
             clearcoat: 1.0,
-            clearcoatRoughness: 0.01,
+            clearcoatRoughness: 0.015,
             ior: 1.55,
             reflectivity: 1.0,
             transparent: true,
             opacity: 0.24,
-            envMapIntensity: 2.2,
+            envMapIntensity: 2.1,
           });
         } else if (name.includes("mm_badges1")) {
-          result = upgradeToPhysical(m, {
+          result = tuneStandard(m, {
             metalness: 0.92,
             roughness: 0.14,
-            clearcoat: 0.75,
-            envMapIntensity: 1.85,
+            envMapIntensity: 1.8,
           });
         }
       }
 
+      if (result && !result.userData?._keepPhysical && result.isMeshPhysicalMaterial) {
+        result = tuneStandard(result, {});
+      }
       if (result && result.isMeshStandardMaterial) {
+        if (/interior|int_color|caliper|calliper|rotor|chassis|mm_mat0/i.test(name)) {
+          result.side = THREE.FrontSide;
+        }
         if (!result.envMapIntensity) result.envMapIntensity = 1.2;
         applyTextureAnisotropy(result, maxAnisotropy);
       }
@@ -428,29 +435,93 @@ function enhanceCarMaterials(root, isLbWorks, maxAnisotropy) {
   return brakeMaterials;
 }
 
+/**
+ * Baked soft floor tailglow decal (zero dynamic Three.js lights in scene PBR loops).
+ */
 function addCarLights(bodyPivot) {
-  const lightObjects = [];
-  const headTarget = new THREE.Object3D();
-  headTarget.position.set(0, 0.15, 16);
-  bodyPivot.add(headTarget);
+  const glowCanvas = document.createElement("canvas");
+  glowCanvas.width = 64;
+  glowCanvas.height = 64;
+  const ctx = glowCanvas.getContext("2d");
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  g.addColorStop(0.0, "rgba(255, 42, 22, 0.55)");
+  g.addColorStop(0.45, "rgba(255, 24, 14, 0.22)");
+  g.addColorStop(1.0, "rgba(255, 24, 14, 0.0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
 
-  // Dual Xenon projectors (subtle studio reflection on bright floor without overexposing white)
-  for (const xOff of [0.68, -0.68]) {
-    const spot = new THREE.SpotLight(0xf6f8ff, 6.5, 28, Math.PI * 0.18, 0.65, 1.6);
-    spot.position.set(xOff, 0.66, 2.15);
-    spot.target = headTarget;
-    spot.castShadow = false;
-    bodyPivot.add(spot);
-    lightObjects.push(spot);
+  const tex = new THREE.CanvasTexture(glowCanvas);
+  const geo = new THREE.PlaneGeometry(2.6, 2.2);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0.26,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const tailGlowMesh = new THREE.Mesh(geo, mat);
+  tailGlowMesh.position.set(0, 0.012, -2.55);
+  tailGlowMesh.renderOrder = 2;
+  bodyPivot.add(tailGlowMesh);
+
+  return { lightObjects: [tailGlowMesh], tailGlowMesh };
+}
+
+/**
+ * Merge static body meshes sharing identical upgraded materials & shadow flags so GPU draw calls drop ~3-4x.
+ */
+function mergeStaticBodyMeshes(bodyPivot, gltfScene) {
+  bodyPivot.updateMatrixWorld(true);
+  const invBodyWorld = bodyPivot.matrixWorld.clone().invert();
+  const buckets = new Map();
+  const sourceMeshes = [];
+
+  gltfScene.traverse((obj) => {
+    if (!obj.visible || !obj.isMesh || !obj.geometry || Array.isArray(obj.material) || !obj.material) return;
+    if (obj.isSkinnedMesh) return;
+    const mat = obj.material;
+    const key = `${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${obj.renderOrder}`;
+    if (!buckets.has(key)) {
+      buckets.set(key, {
+        mat,
+        castShadow: obj.castShadow,
+        receiveShadow: obj.receiveShadow,
+        renderOrder: obj.renderOrder,
+        geoms: [],
+      });
+    }
+    const relMatrix = invBodyWorld.clone().multiply(obj.matrixWorld);
+    const cloned = obj.geometry.clone();
+    cloned.applyMatrix4(relMatrix);
+    buckets.get(key).geoms.push(cloned);
+    sourceMeshes.push(obj);
+  });
+
+  if (sourceMeshes.length === 0) return;
+
+  const mergedGroup = new THREE.Group();
+  mergedGroup.name = `${gltfScene.name || "Body"}_MergedStatic`;
+  for (const b of buckets.values()) {
+    const mergedGeo =
+      b.geoms.length === 1 ? b.geoms[0] : mergeGeometries(b.geoms, false);
+    if (!mergedGeo) continue;
+    const mesh = new THREE.Mesh(mergedGeo, b.mat);
+    mesh.castShadow = b.castShadow;
+    mesh.receiveShadow = b.receiveShadow;
+    mesh.renderOrder = b.renderOrder;
+    mergedGroup.add(mesh);
+    if (b.geoms.length > 1) {
+      for (const g of b.geoms) g.dispose();
+    }
   }
 
-  // Dynamic rear ruby brake/taillight glow that illuminates drifting tire smoke
-  const tailGlow = new THREE.PointLight(0xff1e0e, 1.4, 7.5, 1.75);
-  tailGlow.position.set(0, 0.78, -2.55);
-  bodyPivot.add(tailGlow);
-  lightObjects.push(tailGlow);
-
-  return { lightObjects, tailGlow };
+  for (const sm of sourceMeshes) {
+    sm.geometry.dispose();
+  }
+  bodyPivot.remove(gltfScene);
+  bodyPivot.add(mergedGroup);
 }
 
 function buildWheelRig(carRoot, modelScene, isLbWorks) {
@@ -599,9 +670,11 @@ export function setupCarRig(gltfScene, name, isLbWorks, maxAnisotropy = 8) {
 
   const brakeMaterials = enhanceCarMaterials(gltfScene, isLbWorks, maxAnisotropy);
   const wheels = buildWheelRig(carRoot, gltfScene, isLbWorks);
-  const { lightObjects, tailGlow } = addCarLights(bodyPivot);
+  mergeStaticBodyMeshes(bodyPivot, gltfScene);
+  const { lightObjects, tailGlowMesh } = addCarLights(bodyPivot);
 
   let brakeLerp = 0;
+  let lastBrakeState = -1;
 
   return {
     name,
@@ -609,7 +682,7 @@ export function setupCarRig(gltfScene, name, isLbWorks, maxAnisotropy = 8) {
     body: bodyPivot,
     wheels,
     lights: lightObjects,
-    tailGlow,
+    tailGlow: tailGlowMesh,
     setLightsEnabled(enabled) {
       for (const l of lightObjects) {
         l.visible = enabled;
@@ -629,15 +702,18 @@ export function setupCarRig(gltfScene, name, isLbWorks, maxAnisotropy = 8) {
         w.spinPivot.rotation.x = w.spinSign * (frameData.spinDist / w.radius);
       }
 
-      // Dynamic brake light flare & rear bounce glow
+      // Dynamic brake light flare & rear bounce glow (only update materials when visibly changing)
       const targetBrake = frameData.braking ? 1.0 : 0.0;
       brakeLerp += (targetBrake - brakeLerp) * Math.min(1, dt * 16.0);
-      for (const bm of brakeMaterials) {
-        const baseE = bm.userData.baseEmissive ?? 2.2;
-        const peakE = bm.userData.brakeEmissive ?? 8.5;
-        bm.emissiveIntensity = baseE + (peakE - baseE) * brakeLerp;
+      if (Math.abs(brakeLerp - lastBrakeState) > 0.01) {
+        lastBrakeState = brakeLerp;
+        for (const bm of brakeMaterials) {
+          const baseE = bm.userData.baseEmissive ?? 2.2;
+          const peakE = bm.userData.brakeEmissive ?? 8.5;
+          bm.emissiveIntensity = baseE + (peakE - baseE) * brakeLerp;
+        }
+        tailGlowMesh.material.opacity = 0.14 + 0.34 * brakeLerp;
       }
-      tailGlow.intensity = 1.4 + 3.6 * brakeLerp;
     },
   };
 }
