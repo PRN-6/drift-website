@@ -3,17 +3,9 @@ import { FontLoader } from "three/examples/jsm/loaders/FontLoader.js";
 import { TextGeometry } from "three/examples/jsm/geometries/TextGeometry.js";
 import boldFontData from "./assets/architecturalBoldFont.js";
 
-const MONUMENT_POS = { x: 10, z: 26 };
-// Oriented -135 deg so letters read left-to-right straight toward the isometric top-down camera
-const MONUMENT_HEADING = (-3 * Math.PI) / 4;
-
-// Zone pad lies 6.2m directly in front of the monument along its facing vector (-0.707, -0.707)
-const FRONT_DIR_X = Math.sin(MONUMENT_HEADING);
-const FRONT_DIR_Z = Math.cos(MONUMENT_HEADING);
-const ZONE_CENTER = {
-  x: MONUMENT_POS.x + FRONT_DIR_X * 6.4,
-  z: MONUMENT_POS.z + FRONT_DIR_Z * 6.4,
-};
+const LANDMARK_POS = { x: 10, z: 24 };
+// Oriented -135 deg so flat ground text reads left-to-right and bottom-to-top in the isometric topdown view
+const LANDMARK_HEADING = (-3 * Math.PI) / 4;
 
 function createZonePadTexture(label, accentSub) {
   const w = 1024;
@@ -24,43 +16,35 @@ function createZonePadTexture(label, accentSub) {
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, w, h);
 
-  // Subtle architectural corner brackets on white arena plane
-  ctx.strokeStyle = "rgba(17, 21, 30, 0.24)";
-  ctx.lineWidth = 6;
-  const pad = 28;
-  const bLen = 70;
-  // Top-left bracket
+  // Clean subtle corner framing around the flat 3D typography
+  ctx.strokeStyle = "rgba(15, 20, 28, 0.20)";
+  ctx.lineWidth = 5;
+  const pad = 26;
+  const bLen = 64;
   ctx.beginPath();
   ctx.moveTo(pad, pad + bLen);
   ctx.lineTo(pad, pad);
   ctx.lineTo(pad + bLen, pad);
-  // Top-right bracket
   ctx.moveTo(w - pad - bLen, pad);
   ctx.lineTo(w - pad, pad);
   ctx.lineTo(w - pad, pad + bLen);
-  // Bottom-left bracket
   ctx.moveTo(pad, h - pad - bLen);
   ctx.lineTo(pad, h - pad);
   ctx.lineTo(pad + bLen, h - pad);
-  // Bottom-right bracket
   ctx.moveTo(w - pad - bLen, h - pad);
   ctx.lineTo(w - pad, h - pad);
   ctx.lineTo(w - pad, h - pad - bLen);
   ctx.stroke();
 
-  // Crisp subtle horizontal divider & architectural stencil typography on the floor
-  ctx.fillStyle = "rgba(15, 19, 28, 0.11)";
-  ctx.fillRect(pad + 20, h - 118, w - (pad + 20) * 2, 2);
-
-  ctx.fillStyle = "rgba(15, 19, 28, 0.45)";
-  ctx.font = "700 34px 'Space Grotesk', 'Segoe UI', sans-serif";
+  ctx.fillStyle = "rgba(15, 19, 28, 0.42)";
+  ctx.font = "600 24px 'JetBrains Mono', monospace";
   ctx.textAlign = "left";
-  ctx.fillText(label, pad + 26, h - 62);
+  ctx.fillText(label, pad + 26, h - 42);
 
-  ctx.fillStyle = "rgba(214, 52, 24, 0.68)";
-  ctx.font = "600 26px 'JetBrains Mono', monospace";
+  ctx.fillStyle = "rgba(214, 52, 24, 0.65)";
+  ctx.font = "600 24px 'JetBrains Mono', monospace";
   ctx.textAlign = "right";
-  ctx.fillText(accentSub, w - pad - 26, h - 62);
+  ctx.fillText(accentSub, w - pad - 26, h - 42);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -69,32 +53,43 @@ function createZonePadTexture(label, accentSub) {
   return tex;
 }
 
-function createExtrudedLine(font, text, size, depth) {
+/**
+ * Create a single row of 3D extruded typography laid flat on the XZ plane (resting on Y=0, extruded +Y upward).
+ */
+function createFlatGroundText(font, text, size, height) {
+  const bevel = 0.025;
   const geo = new TextGeometry(text, {
     font,
     size,
-    depth,
+    depth: height,
     curveSegments: 10,
     bevelEnabled: true,
-    bevelThickness: 0.038,
-    bevelSize: 0.032,
-    bevelSegments: 3,
+    bevelThickness: bevel,
+    bevelSize: 0.022,
+    bevelSegments: 2,
   });
+
+  // Lay flat face-up on ground: local +X = right, local +Y (letter top) -> local -Z (screen up), extrude +Z -> +Y up
+  geo.rotateX(-Math.PI / 2);
   geo.computeBoundingBox();
   const box = geo.boundingBox;
   const width = box.max.x - box.min.x;
-  const height = box.max.y - box.min.y;
-  // Center X horizontally and sit bottom baseline flush on Y = 0
-  geo.translate(-(box.min.x + box.max.x) * 0.5, -box.min.y, -(box.min.z + box.max.z) * 0.5);
+  const depth = box.max.z - box.min.z;
+
+  // Center horizontally in X/Z and place bottom face flush on Y = 0.002
+  geo.translate(
+    -(box.min.x + box.max.x) * 0.5,
+    -box.min.y + 0.002,
+    -(box.min.z + box.max.z) * 0.5
+  );
   geo.computeBoundingBox();
-  return { geo, width, height };
+  return { geo, width, depth };
 }
 
 /**
  * Builds the 3D driving portfolio spatial landmarks:
- * - Architectural matte-black extruded 3D name monument: "PRINSON ROYAL NAZARETH"
- * - Recessed floor directional chevrons guiding from spawn (0,0) toward the plaza
- * - Stenciled zone floor pad + physics OBB collider + interactive zone trigger data
+ * - Matte jet-black 3D extruded typography ("PRINSON ROYAL NAZARETH") laid flat on the white floor
+ * - Subtle directional floor chevrons from spawn (0, 0) & zone boundary pad
  */
 export function createPortfolioWorld(scene) {
   const group = new THREE.Group();
@@ -103,91 +98,60 @@ export function createPortfolioWorld(scene) {
 
   const font = new FontLoader().parse(boldFontData);
 
-  // Satin obsidian black architectural material: deep ink black faces with sharp specular edge highlights
-  const blackMonumentMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(0x090b0f),
-    metalness: 0.18,
-    roughness: 0.34,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 1.5,
+  // Rich matte obsidian black so flat letter faces stay deep black against the bright studio white plane
+  const flatBlackMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(0x050608),
+    metalness: 0.08,
+    roughness: 0.62,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.36,
+    envMapIntensity: 0.45,
   });
 
-  // Slightly deeper matte charcoal structural plinth & truss rail
-  const plinthMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(0x11151d),
-    metalness: 0.24,
-    roughness: 0.52,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.28,
-    envMapIntensity: 1.1,
-  });
+  const landmarkGroup = new THREE.Group();
+  landmarkGroup.name = "NameLandmark_PrinsonRoyalNazareth";
+  landmarkGroup.position.set(LANDMARK_POS.x, 0, LANDMARK_POS.z);
+  landmarkGroup.rotation.y = LANDMARK_HEADING;
+  group.add(landmarkGroup);
 
-  const monumentGroup = new THREE.Group();
-  monumentGroup.name = "NameMonument_PrinsonRoyalNazareth";
-  monumentGroup.position.set(MONUMENT_POS.x, 0, MONUMENT_POS.z);
-  monumentGroup.rotation.y = MONUMENT_HEADING;
-  group.add(monumentGroup);
+  const extrudeHeight = 0.14;
+  const topRow = createFlatGroundText(font, "PRINSON", 2.55, extrudeHeight);
+  const bottomRow = createFlatGroundText(font, "ROYAL NAZARETH", 1.95, extrudeHeight);
 
-  const lineDepth = 0.68;
-  const bottomLine = createExtrudedLine(font, "ROYAL NAZARETH", 1.48, lineDepth);
-  const topLine = createExtrudedLine(font, "PRINSON", 1.92, lineDepth);
-
-  const plinthHeight = 0.16;
-  const plinthWidth = Math.max(bottomLine.width, topLine.width) + 1.4;
-  const plinthDepth = 1.42;
-
-  const plinthGeo = new THREE.BoxGeometry(plinthWidth, plinthHeight, plinthDepth);
-  const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
-  plinthMesh.position.set(0, plinthHeight * 0.5, 0);
-  plinthMesh.castShadow = true;
-  plinthMesh.receiveShadow = true;
-  monumentGroup.add(plinthMesh);
-
-  // Lower row resting cleanly on top of plinth
-  const bottomMesh = new THREE.Mesh(bottomLine.geo, blackMonumentMat);
-  bottomMesh.position.set(0, plinthHeight - 0.01, 0);
-  bottomMesh.castShadow = true;
-  bottomMesh.receiveShadow = true;
-  monumentGroup.add(bottomMesh);
-
-  // Slim architectural beam binding the bottom row to the stacked top name block
-  const tieHeight = 0.09;
-  const tieGeo = new THREE.BoxGeometry(topLine.width + 0.65, tieHeight, lineDepth * 0.76);
-  const tieMesh = new THREE.Mesh(tieGeo, plinthMat);
-  tieMesh.position.set(0, plinthHeight + bottomLine.height + tieHeight * 0.5 - 0.015, -0.02);
-  tieMesh.castShadow = true;
-  tieMesh.receiveShadow = true;
-  monumentGroup.add(tieMesh);
-
-  // Upper hero row: PRINSON
-  const topMesh = new THREE.Mesh(topLine.geo, blackMonumentMat);
-  topMesh.position.set(0, plinthHeight + bottomLine.height + tieHeight - 0.025, 0);
+  // Row gap on the ground plane: topRow sits in local -Z (screen upper), bottomRow in local +Z (screen lower)
+  const gapZ = 0.72;
+  const topMesh = new THREE.Mesh(topRow.geo, flatBlackMat);
+  topMesh.position.set(0, 0, -(bottomRow.depth * 0.5 + gapZ * 0.5));
   topMesh.castShadow = true;
   topMesh.receiveShadow = true;
-  monumentGroup.add(topMesh);
+  landmarkGroup.add(topMesh);
 
-  // Minimalist floor discovery plaza pad in front of the monument
-  const padWidth = plinthWidth + 0.8;
-  const padDepth = 7.4;
-  const padTex = createZonePadTexture("01 // PRINSON ROYAL NAZARETH", "PORTFOLIO LANDMARK");
+  const bottomMesh = new THREE.Mesh(bottomRow.geo, flatBlackMat);
+  bottomMesh.position.set(0, 0, topRow.depth * 0.5 + gapZ * 0.5);
+  bottomMesh.castShadow = true;
+  bottomMesh.receiveShadow = true;
+  landmarkGroup.add(bottomMesh);
+
+  // Minimal corner bracket framing around the flat ground lettering
+  const padWidth = Math.max(topRow.width, bottomRow.width) + 2.8;
+  const padDepth = topRow.depth + bottomRow.depth + gapZ + 3.4;
+  const padTex = createZonePadTexture("01 // PORTFOLIO LANDMARK", "DRIFT OVER OR PARK");
   const padGeo = new THREE.PlaneGeometry(padWidth, padDepth);
   padGeo.rotateX(-Math.PI / 2);
   const padMat = new THREE.MeshBasicMaterial({
     map: padTex,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.85,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
   const padMesh = new THREE.Mesh(padGeo, padMat);
-  padMesh.position.set(ZONE_CENTER.x, 0.009, ZONE_CENTER.z);
-  padMesh.rotation.y = MONUMENT_HEADING;
+  padMesh.position.set(0, 0.008, 0.25);
   padMesh.renderOrder = 1;
-  group.add(padMesh);
+  landmarkGroup.add(padMesh);
 
-  // Subtle architectural floor chevron wayfinding markers from spawn (0, 0) to the monument plaza
+  // Subtle floor directional chevrons from spawn (0, 0) leading to the landmark
   const chevMat = new THREE.MeshBasicMaterial({
     color: 0x161b24,
     transparent: true,
@@ -206,43 +170,31 @@ export function createPortfolioWorld(scene) {
   const chevGeo = new THREE.ShapeGeometry(chevShape);
   chevGeo.rotateX(-Math.PI / 2);
 
-  const dirToZone = new THREE.Vector2(ZONE_CENTER.x, ZONE_CENTER.z);
+  const dirToZone = new THREE.Vector2(LANDMARK_POS.x, LANDMARK_POS.z);
   const totalGuideLen = dirToZone.length();
   const guideYaw = Math.atan2(dirToZone.x, dirToZone.y);
-  for (const dist of [10.5, 13.5, 16.5]) {
-    if (dist >= totalGuideLen - 3.0) continue;
+  for (const dist of [10.0, 12.6, 15.2]) {
+    if (dist >= totalGuideLen - 5.0) continue;
     const t = dist / totalGuideLen;
     const chev = new THREE.Mesh(chevGeo, chevMat);
-    chev.position.set(dirToZone.x * t, 0.007, dirToZone.y * t);
+    chev.position.set(dirToZone.x * t, 0.006, dirToZone.y * t);
     chev.rotation.y = guideYaw;
     chev.renderOrder = 1;
     group.add(chev);
   }
 
-  // OBB obstacle bounds for physical car collision + AI path clearance
-  const obstacles = [
-    {
-      name: "NameMonument",
-      x: MONUMENT_POS.x,
-      z: MONUMENT_POS.z,
-      heading: MONUMENT_HEADING,
-      hx: plinthWidth * 0.5,
-      hz: plinthDepth * 0.5 + 0.1,
-    },
-  ];
+  // Flat ground letters are drivable floor relief (no blocking invisible walls)
+  const obstacles = [];
 
-  // Portfolio interactive location zones
   const zones = [
     {
       id: "identity",
       code: "01",
       title: "PRINSON ROYAL NAZARETH",
       subtitle: "Creative Technologist & 3D Web Showcase",
-      x: ZONE_CENTER.x,
-      z: ZONE_CENTER.z,
-      landmarkX: MONUMENT_POS.x,
-      landmarkZ: MONUMENT_POS.z,
-      triggerRadius: 8.5,
+      x: LANDMARK_POS.x,
+      z: LANDMARK_POS.z,
+      triggerRadius: 9.5,
     },
   ];
 
@@ -255,22 +207,15 @@ export function createPortfolioWorld(scene) {
       let nearestDist = Infinity;
       let activeZone = null;
       for (const z of zones) {
-        const dx = carPos.x - z.x;
-        const dz = carPos.z - z.z;
-        const d = Math.hypot(dx, dz);
-        const ldx = carPos.x - z.landmarkX;
-        const ldz = carPos.z - z.landmarkZ;
-        const ld = Math.hypot(ldx, ldz);
-        const effDist = Math.min(d, ld);
-        if (effDist < nearestDist) {
-          nearestDist = effDist;
+        const d = Math.hypot(carPos.x - z.x, carPos.z - z.z);
+        if (d < nearestDist) {
+          nearestDist = d;
           nearest = z;
         }
-        if (d <= z.triggerRadius || ld <= z.triggerRadius + 2.5) {
+        if (d <= z.triggerRadius) {
           activeZone = z;
         }
       }
-      // Subtle floor highlight boost when car parks or drifts inside the landmark zone
       padMat.opacity = activeZone ? 1.0 : 0.78;
       return { nearest, distToNearest: Math.round(nearestDist), activeZone };
     },
