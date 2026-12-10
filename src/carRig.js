@@ -765,15 +765,21 @@ export function setupParkedCar(gltfScene, name, maxAnisotropy = 4) {
       const nameLow = (m.name || "").toLowerCase();
       const isTire = /tyre|tire|rubber/.test(nameLow);
       const isGlass = /glass|window/.test(nameLow);
+      const isBrightUntextured = !m.map && m.color && m.color.r > 0.68 && m.color.g > 0.68 && m.color.b > 0.68;
       const result = tuneStandard(
         m,
         isTire
           ? { roughness: 0.84, metalness: 0.02, envMapIntensity: 0.5 }
           : isGlass
-          ? { roughness: 0.06, metalness: 0.1, envMapIntensity: 1.85 }
+          ? { roughness: 0.06, metalness: 0.1, envMapIntensity: 1.65 }
+          : isBrightUntextured
+          ? {
+              roughness: Math.max(m.roughness ?? 0.34, 0.34),
+              envMapIntensity: 0.72,
+            }
           : {
               roughness: Math.min(m.roughness ?? 0.35, 0.42),
-              envMapIntensity: Math.max(m.envMapIntensity ?? 1.0, 1.45),
+              envMapIntensity: Math.max(m.envMapIntensity ?? 1.0, 1.25),
             }
       );
       if (result && result.isMeshStandardMaterial) {

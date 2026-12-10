@@ -227,42 +227,36 @@ async function init() {
   const smokeSystem = new DriftSmokeSystem(scene, 140);
   const portfolioWorld = createPortfolioWorld(scene);
 
-  // Load both GT-R 3D models
-  loaderStatus.textContent = "Loading 2017 LB-Works GT-R R35 & 2011 GT-R GT1 #22...";
-  loaderBar.style.width = "40%";
+  // Load both GT-Rs and all 5 Race Paddock cars before dismissing loader so all bays are immediately populated
+  loaderStatus.textContent = "Loading GT-R showcase & Race Paddock lineup...";
+  loaderBar.style.width = "30%";
 
   const gltfLoader = new GLTFLoader();
   const loadModel = (url) =>
     new Promise((resolve, reject) => gltfLoader.load(url, resolve, undefined, reject));
 
-  const [lbGltf, gt1Gltf] = await Promise.all([
-    loadModel("/models/lbworks_gtr.glb"),
-    loadModel("/models/gt1_jrm22.glb"),
+  let loadedCount = 0;
+  const totalAssets = 2 + portfolioWorld.parkedSlots.length;
+  const bumpProgress = () => {
+    loadedCount++;
+    loaderBar.style.width = `${Math.round(30 + (loadedCount / totalAssets) * 65)}%`;
+  };
+
+  const heroPromise = Promise.all([
+    loadModel("/models/lbworks_gtr.glb").then((g) => {
+      bumpProgress();
+      return g;
+    }),
+    loadModel("/models/gt1_jrm22.glb").then((g) => {
+      bumpProgress();
+      return g;
+    }),
   ]);
 
-  loaderBar.style.width = "85%";
-  const playerRig = setupCarRig(lbGltf.scene, "LBWorks_GTR", true, maxAnisotropy);
-  const chaseRig = setupCarRig(gt1Gltf.scene, "GT1_JRM22", false, maxAnisotropy);
-  scene.add(playerRig.root);
-  scene.add(chaseRig.root);
-
-  // Initialize drift physics & autonomous chase AI
-  const playerPhysics = new PlayerDriftPhysics();
-  const chaseAI = new ChaseDriftAI();
-  playerPhysics.reset(0, 0, 0);
-  chaseAI.reset(playerPhysics.pos, playerPhysics.heading);
-
-  playerRig.applyTelemetry(playerPhysics.toTelemetry(), 0.016);
-  chaseRig.applyTelemetry(chaseAI.toTelemetry(), 0.016);
-
-  loaderBar.style.width = "100%";
-  loaderStatus.textContent = "Ready to drive!";
-  setTimeout(() => loaderEl.classList.add("done"), 200);
-
-  // Stream extra parked cars asynchronously in background so startup stays instant
-  Promise.allSettled(
+  const parkedPromise = Promise.allSettled(
     portfolioWorld.parkedSlots.map(async (slot) => {
       const gltf = await loadModel(slot.url);
+      bumpProgress();
       const parked = setupParkedCar(gltf.scene, slot.id, maxAnisotropy);
       parked.root.position.set(slot.worldX, 0, slot.worldZ);
       parked.root.rotation.y = slot.heading;
@@ -271,6 +265,37 @@ async function init() {
       portfolioWorld.group.add(parked.root);
     })
   );
+
+  const [[lbGltf, gt1Gltf], parkedResults] = await Promise.all([heroPromise, parkedPromise]);
+  parkedResults.forEach((res, idx) => {
+    if (res.status === "rejected") {
+      console.error(`[Paddock] Failed to load ${portfolioWorld.parkedSlots[idx]?.id}:`, res.reason);
+    }
+  });
+
+  const playerRig = setupCarRig(lbGltf.scene, "LBWorks_GTR", true, maxAnisotropy);
+  const chaseRig = setupCarRig(gt1Gltf.scene, "GT1_JRM22", false, maxAnisotropy);
+  scene.add(playerRig.root);
+  scene.add(chaseRig.root);
+
+  // Initialize drift physics & autonomous chase AI
+  const playerPhysics = new PlayerDriftPhysics();
+  const chaseAI = new ChaseDriftAI();
+  // Spawn facing Zone 01 or directly in front of Zone 02 Paddock when ?spawn=paddock is set
+  const urlParams = new URLSearchParams(window.location.search);
+  if (urlParams.get("spawn") === "paddock") {
+    playerPhysics.reset(-20, 7, -Math.PI / 4);
+  } else {
+    playerPhysics.reset(0, 0, 0);
+  }
+  chaseAI.reset(playerPhysics.pos, playerPhysics.heading);
+
+  playerRig.applyTelemetry(playerPhysics.toTelemetry(), 0.016);
+  chaseRig.applyTelemetry(chaseAI.toTelemetry(), 0.016);
+
+  loaderBar.style.width = "100%";
+  loaderStatus.textContent = "Ready to drive!";
+  setTimeout(() => loaderEl.classList.add("done"), 200);
 
   // ---------------------------------------------------------------------------
   // Keyboard Input (WASD + Arrow Keys + Space Drift + C Cam + R Reset)

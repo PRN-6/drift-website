@@ -8,9 +8,9 @@ const LANDMARK_POS = { x: 10, z: 24 };
 // Oriented -135 deg so flat ground elements read left-to-right and bottom-to-top in the isometric topdown view
 const LANDMARK_HEADING = (-3 * Math.PI) / 4;
 
-const PADDOCK_POS = { x: -24, z: 16 };
+const PADDOCK_POS = { x: -21, z: 14 };
 const PADDOCK_HEADING = (-3 * Math.PI) / 4;
-const BAY_SPACING = 3.55;
+const BAY_SPACING = 3.20;
 
 const EXTRA_CAR_DEFS = [
   { id: "audi_r8c", url: "/models/parked_audi_r8c.glb", tag: "01 · AUDI R8C", hx: 0.99, hz: 2.38 },
@@ -43,37 +43,37 @@ function createPaddockFloorTexture(slots, padW, padD) {
   const cx = w * 0.5;
   const cz = h * 0.5;
 
-  // Crisp subtle showroom concrete tarmac apron
-  const pad = 16;
-  ctx.fillStyle = "rgba(224, 230, 238, 0.68)";
+  // Clean outer light architectural border + dark asphalt parking pad so white/silver cars pop crisply
+  const pad = 14;
+  ctx.fillStyle = "rgba(218, 224, 234, 0.88)";
   ctx.fillRect(pad, pad, w - pad * 2, h - pad * 2);
 
-  // Subtle inner asphalt stall zone band
-  const innerTop = cz - 3.65 * pxPerM_Z;
-  const innerBot = cz + 3.45 * pxPerM_Z;
-  ctx.fillStyle = "rgba(205, 213, 224, 0.55)";
-  ctx.fillRect(pad + 18, innerTop, w - (pad + 18) * 2, innerBot - innerTop);
+  const innerPadX = pad + 18;
+  const innerTop = cz - 3.45 * pxPerM_Z;
+  const innerBot = cz + 3.10 * pxPerM_Z;
+  ctx.fillStyle = "rgba(32, 38, 48, 0.92)";
+  ctx.fillRect(innerPadX, innerTop, w - innerPadX * 2, innerBot - innerTop);
 
-  // Individual stall markings + painted car slot labels
-  ctx.strokeStyle = "rgba(248, 250, 252, 0.92)";
+  // Subtle stall center guidelines & painted bay separators
+  ctx.strokeStyle = "rgba(241, 245, 249, 0.78)";
   ctx.lineWidth = 3;
   const halfSpan = (slots.length * BAY_SPACING) * 0.5;
   for (let i = 0; i <= slots.length; i++) {
     const lx = -halfSpan + i * BAY_SPACING;
     const px = cx + lx * pxPerM_X;
     ctx.beginPath();
-    ctx.moveTo(px, innerTop + 6);
+    ctx.moveTo(px, innerTop + 8);
     ctx.lineTo(px, innerBot - 6);
     ctx.stroke();
   }
 
-  // Rear concrete curb stripe & subtle crimson front safety line
-  ctx.strokeStyle = "rgba(214, 52, 24, 0.65)";
+  // Crisp crimson race-paddock pit lane edge line in front of noses
+  ctx.strokeStyle = "rgba(225, 42, 32, 0.88)";
   ctx.lineWidth = 3;
   ctx.setLineDash([14, 10]);
   ctx.beginPath();
-  ctx.moveTo(cx - halfSpan * pxPerM_X, innerBot);
-  ctx.lineTo(cx + halfSpan * pxPerM_X, innerBot);
+  ctx.moveTo(innerPadX, innerBot + 2);
+  ctx.lineTo(w - innerPadX, innerBot + 2);
   ctx.stroke();
   ctx.setLineDash([]);
 
@@ -81,12 +81,12 @@ function createPaddockFloorTexture(slots, padW, padD) {
   ctx.font = "700 13px 'JetBrains Mono', monospace";
   for (const s of slots) {
     const px = cx + s.lx * pxPerM_X;
-    ctx.fillStyle = "rgba(15, 23, 42, 0.68)";
+    ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
     ctx.fillText(s.tag, px, innerBot + 24);
   }
 
-  // Corner brackets matching Zone 01 architectural style
-  ctx.strokeStyle = "rgba(15, 20, 28, 0.28)";
+  // Architectural corner brackets
+  ctx.strokeStyle = "rgba(15, 20, 28, 0.36)";
   ctx.lineWidth = 4;
   const bLen = 40;
   ctx.beginPath();
@@ -96,14 +96,14 @@ function createPaddockFloorTexture(slots, padW, padD) {
   ctx.moveTo(w - pad - bLen, h - pad); ctx.lineTo(w - pad, h - pad); ctx.lineTo(w - pad, h - pad - bLen);
   ctx.stroke();
 
-  ctx.fillStyle = "rgba(15, 19, 28, 0.56)";
+  ctx.fillStyle = "rgba(15, 19, 28, 0.72)";
   ctx.font = "700 16px 'JetBrains Mono', monospace";
   ctx.textAlign = "left";
-  ctx.fillText("02 // RACE PADDOCK · PARKING BAY", pad + 18, h - 24);
+  ctx.fillText("02 // RACE PADDOCK · PARKING BAY", pad + 18, h - 22);
 
-  ctx.fillStyle = "rgba(214, 52, 24, 0.78)";
+  ctx.fillStyle = "rgba(214, 52, 24, 0.88)";
   ctx.textAlign = "right";
-  ctx.fillText("5 SHOWCASE CARS", w - pad - 18, h - 24);
+  ctx.fillText("5 SHOWCASE CARS", w - pad - 18, h - 22);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -366,12 +366,13 @@ export function createPortfolioWorld(scene) {
     side: THREE.DoubleSide,
   });
   const chevShape = new THREE.Shape();
-  chevShape.moveTo(0, 0.85);
-  chevShape.lineTo(1.1, -0.35);
-  chevShape.lineTo(0.75, -0.35);
-  chevShape.lineTo(0, 0.42);
-  chevShape.lineTo(-0.75, -0.35);
-  chevShape.lineTo(-1.1, -0.35);
+  // Oriented -Y in 2D shape so after rotateX(-PI/2) tip points along +Z local (direction of yaw)
+  chevShape.moveTo(0, -0.85);
+  chevShape.lineTo(1.1, 0.35);
+  chevShape.lineTo(0.75, 0.35);
+  chevShape.lineTo(0, -0.42);
+  chevShape.lineTo(-0.75, 0.35);
+  chevShape.lineTo(-1.1, 0.35);
   chevShape.closePath();
   const chevGeo = new THREE.ShapeGeometry(chevShape);
   chevGeo.rotateX(-Math.PI / 2);
@@ -405,8 +406,8 @@ export function createPortfolioWorld(scene) {
     };
   });
 
-  const paddockW = 21.4;
-  const paddockD = 10.6;
+  const paddockW = 18.6;
+  const paddockD = 9.8;
   const paddockTex = createPaddockFloorTexture(parkedSlots, paddockW, paddockD);
   const paddockGeo = new THREE.PlaneGeometry(paddockW, paddockD);
   paddockGeo.rotateX(-Math.PI / 2);
@@ -426,8 +427,8 @@ export function createPortfolioWorld(scene) {
 
   // Batched dark rubber wheel stops behind every parked bay (1 draw call)
   const stopGeos = parkedSlots.map((s) => {
-    const g = new THREE.BoxGeometry(1.75, 0.13, 0.24);
-    const w = localToWorld(PADDOCK_POS, PADDOCK_HEADING, s.lx, -3.12);
+    const g = new THREE.BoxGeometry(1.65, 0.13, 0.24);
+    const w = localToWorld(PADDOCK_POS, PADDOCK_HEADING, s.lx, -3.02);
     g.rotateY(PADDOCK_HEADING);
     g.translate(w.x, 0.065, w.z);
     return g;
