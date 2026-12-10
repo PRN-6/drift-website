@@ -1,10 +1,10 @@
 import * as THREE from "three";
 
 /**
- * Ring-buffer ribbon renderer for persistent black tire skid marks on the white drift plane.
+ * Ring-buffer ribbon renderer for realistic multi-ribbed rubber tire skid marks on the studio floor.
  */
 export class SkidMarkSystem {
-  constructor(scene, maxSegments = 1600) {
+  constructor(scene, maxSegments = 2800) {
     this.maxSegments = maxSegments;
     this.cursor = 0;
     this.count = 0;
@@ -12,6 +12,7 @@ export class SkidMarkSystem {
     const vertCount = maxSegments * 4;
     const positions = new Float32Array(vertCount * 3);
     const alphas = new Float32Array(vertCount);
+    const uvs = new Float32Array(vertCount * 2);
     const indices = [];
 
     for (let i = 0; i < maxSegments; i++) {
@@ -24,9 +25,12 @@ export class SkidMarkSystem {
     this.posAttr.setUsage(THREE.DynamicDrawUsage);
     this.alphaAttr = new THREE.BufferAttribute(alphas, 1);
     this.alphaAttr.setUsage(THREE.DynamicDrawUsage);
+    this.uvAttr = new THREE.BufferAttribute(uvs, 2);
+    this.uvAttr.setUsage(THREE.DynamicDrawUsage);
 
     this.geometry.setAttribute("position", this.posAttr);
     this.geometry.setAttribute("aAlpha", this.alphaAttr);
+    this.geometry.setAttribute("uv", this.uvAttr);
     this.geometry.setIndex(indices);
 
     this.material = new THREE.ShaderMaterial({
@@ -36,22 +40,45 @@ export class SkidMarkSystem {
       polygonOffsetFactor: -2,
       side: THREE.DoubleSide,
       uniforms: {
-        uColor: { value: new THREE.Color(0x16181d) },
+        uColor: { value: new THREE.Color(0x16181e) },
       },
       vertexShader: /* glsl */ `
         attribute float aAlpha;
         varying float vAlpha;
+        varying vec2 vUv;
         void main() {
           vAlpha = aAlpha;
+          vUv = uv;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
       `,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor;
         varying float vAlpha;
+        varying vec2 vUv;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+
         void main() {
           if (vAlpha <= 0.004) discard;
-          gl_FragColor = vec4(uColor, vAlpha);
+
+          // Tire contact patch profile: slightly darker twin shoulder blocks + longitudinal tread grooves
+          float across = abs(vUv.x * 2.0 - 1.0);
+          float edgeFeather = 1.0 - smoothstep(0.68, 1.0, across);
+
+          // Four subtle longitudinal performance tire tread grooves
+          float grooveWave = cos(across * 11.5);
+          float treadPattern = 0.62 + 0.38 * smoothstep(-0.35, 0.45, grooveWave);
+
+          // Micro rubber grain breakup along length
+          float grain = 0.88 + 0.24 * hash(floor(vec2(vUv.x * 22.0, vUv.y * 4.5)));
+
+          float finalAlpha = vAlpha * edgeFeather * treadPattern * grain;
+          if (finalAlpha <= 0.004) discard;
+
+          gl_FragColor = vec4(uColor, clamp(finalAlpha, 0.0, 0.78));
         }
       `,
     });
@@ -75,10 +102,10 @@ export class SkidMarkSystem {
     this._lastPoints.clear();
   }
 
-  _addQuad(p0, p1, alpha, halfWidth = 0.145) {
+  _addQuad(p0, p1, alpha0, alpha1, distStart, distEnd, halfWidth = 0.16) {
     this._tmpDir.subVectors(p1, p0);
     const len = this._tmpDir.length();
-    if (len < 0.06 || len > 4.0) return;
+    if (len < 0.05 || len > 4.0) return;
 
     this._tmpDir.divideScalar(len);
     this._tmpSide.set(-this._tmpDir.z, 0, this._tmpDir.x).multiplyScalar(halfWidth);
@@ -87,42 +114,53 @@ export class SkidMarkSystem {
     const base = idx * 4;
     const arr = this.posAttr.array;
     const aArr = this.alphaAttr.array;
+    const uvArr = this.uvAttr.array;
 
     const y = 0.015;
-    // v0: p0 - side
     arr[base * 3 + 0] = p0.x - this._tmpSide.x;
     arr[base * 3 + 1] = y;
     arr[base * 3 + 2] = p0.z - this._tmpSide.z;
-    // v1: p0 + side
     arr[(base + 1) * 3 + 0] = p0.x + this._tmpSide.x;
     arr[(base + 1) * 3 + 1] = y;
     arr[(base + 1) * 3 + 2] = p0.z + this._tmpSide.z;
-    // v2: p1 - side
     arr[(base + 2) * 3 + 0] = p1.x - this._tmpSide.x;
     arr[(base + 2) * 3 + 1] = y;
     arr[(base + 2) * 3 + 2] = p1.z - this._tmpSide.z;
-    // v3: p1 + side
     arr[(base + 3) * 3 + 0] = p1.x + this._tmpSide.x;
     arr[(base + 3) * 3 + 1] = y;
     arr[(base + 3) * 3 + 2] = p1.z + this._tmpSide.z;
 
-    aArr[base + 0] = alpha;
-    aArr[base + 1] = alpha;
-    aArr[base + 2] = alpha;
-    aArr[base + 3] = alpha;
+    uvArr[base * 2 + 0] = 0;
+    uvArr[base * 2 + 1] = distStart;
+    uvArr[(base + 1) * 2 + 0] = 1;
+    uvArr[(base + 1) * 2 + 1] = distStart;
+    uvArr[(base + 2) * 2 + 0] = 0;
+    uvArr[(base + 2) * 2 + 1] = distEnd;
+    uvArr[(base + 3) * 2 + 0] = 1;
+    uvArr[(base + 3) * 2 + 1] = distEnd;
+
+    aArr[base + 0] = alpha0;
+    aArr[base + 1] = alpha0;
+    aArr[base + 2] = alpha1;
+    aArr[base + 3] = alpha1;
 
     this.cursor = (this.cursor + 1) % this.maxSegments;
     this.count = Math.min(this.maxSegments, this.count + 1);
     this.posAttr.needsUpdate = true;
     this.alphaAttr.needsUpdate = true;
+    this.uvAttr.needsUpdate = true;
   }
 
-  recordCar(carRig, intensity) {
-    for (const corner of ["RL", "RR"]) {
+  recordCar(carRig, intensity, braking = false) {
+    // Rear tires always mark heavily during drift/burnout; fronts scrub lightly under hard brake + steer
+    const corners = ["RL", "RR", "FL", "FR"];
+    for (const corner of corners) {
+      const isFront = corner === "FL" || corner === "FR";
+      const effIntensity = isFront ? (braking ? intensity * 0.48 : Math.max(0, intensity - 0.55) * 0.55) : intensity;
       const w = carRig.wheels[corner];
       if (!w) continue;
       const key = `${carRig.name}_${corner}`;
-      if (intensity <= 0.12) {
+      if (effIntensity <= 0.1) {
         this._lastPoints.delete(key);
         continue;
       }
@@ -131,14 +169,31 @@ export class SkidMarkSystem {
       w.steerPivot.localToWorld(this._tmpWorld);
       this._tmpWorld.y = 0;
 
+      const alpha = Math.min(0.76, effIntensity * 0.72);
       const prev = this._lastPoints.get(key);
       if (prev) {
-        if (prev.distanceTo(this._tmpWorld) >= 0.22) {
-          this._addQuad(prev, this._tmpWorld, Math.min(0.62, intensity * 0.58));
-          prev.copy(this._tmpWorld);
+        const segLen = prev.pos.distanceTo(this._tmpWorld);
+        if (segLen >= 0.2) {
+          const nextDist = prev.dist + segLen;
+          this._addQuad(
+            prev.pos,
+            this._tmpWorld,
+            prev.alpha,
+            alpha,
+            prev.dist,
+            nextDist,
+            isFront ? 0.135 : 0.165
+          );
+          prev.pos.copy(this._tmpWorld);
+          prev.alpha = alpha;
+          prev.dist = nextDist;
         }
       } else {
-        this._lastPoints.set(key, this._tmpWorld.clone());
+        this._lastPoints.set(key, {
+          pos: this._tmpWorld.clone(),
+          alpha,
+          dist: 0,
+        });
       }
     }
   }

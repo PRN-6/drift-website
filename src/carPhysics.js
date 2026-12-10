@@ -158,21 +158,20 @@ function stepVehicleDynamics(state, dt, throttle, targetWheelAngle, handbrake, o
   state.isDrifting = absSlip > 0.14 && nextSpeed > 5.0;
 
   // Wheel rotation (rear wheels spin faster when drifting under throttle)
-  const wheelspin = state.isDrifting && throttle > 0.1 ? 1.48 : 1.0;
+  const wheelspin = state.isDrifting && throttle > 0.1 ? 1.55 : 1.0;
   state.spinDist += vFwd * wheelspin * dt;
 
   // Body suspension roll (from lateral G-force) & pitch (from longitudinal accel/brake)
   const lateralG = clamp((fyf + fyr) / (mass * 9.81), -1.4, 1.4);
-  const targetRoll = clamp(-lateralG * 0.055, -0.075, 0.075);
-  const targetPitch = clamp((ax / 9.81) * 0.022, -0.035, 0.035);
+  const targetRoll = clamp(-lateralG * 0.06, -0.08, 0.08);
+  const targetPitch = clamp((ax / 9.81) * 0.025, -0.038, 0.038);
   state.rollRad += (targetRoll - state.rollRad) * clamp(9.0 * dt, 0, 1);
   state.pitchRad += (targetPitch - state.pitchRad) * clamp(9.0 * dt, 0, 1);
 
-  state.smokeIntensity = clamp(
-    (absSlip - 0.11) * 2.4 + (handbrake && nextSpeed > 6 ? 0.35 : 0),
-    0,
-    1
-  );
+  const driftSmoke = clamp((absSlip - 0.085) * 2.55, 0, 1);
+  const handbrakeSmoke = handbrake && nextSpeed > 3.8 ? clamp(nextSpeed * 0.055, 0.25, 0.75) : 0;
+  const powerSlideSmoke = state.isDrifting && throttle > 0.25 && nextSpeed > 5.0 ? 0.28 : 0;
+  state.smokeIntensity = clamp(Math.max(driftSmoke, handbrakeSmoke) + powerSlideSmoke, 0, 1);
   state.speedKmh = Math.round(nextSpeed * 3.6);
 }
 
@@ -267,6 +266,9 @@ export class PlayerDriftPhysics {
     this._quat.setFromAxisAngle(UP, this.heading);
     return {
       pos: [this.pos.x, this.pos.y, this.pos.z],
+      vel: [this.vel.x, 0, this.vel.z],
+      heading: this.heading,
+      speedKmh: this.speedKmh,
       quat: [this._quat.x, this._quat.y, this._quat.z, this._quat.w],
       yawDeg: (this.slipAngle * 180) / Math.PI,
       steerRad: this.steerAngle,
@@ -432,6 +434,9 @@ export class ChaseDriftAI {
     this._quat.setFromAxisAngle(UP, this.heading);
     return {
       pos: [this.pos.x, this.pos.y, this.pos.z],
+      vel: [this.vel.x, 0, this.vel.z],
+      heading: this.heading,
+      speedKmh: this.speedKmh,
       quat: [this._quat.x, this._quat.y, this._quat.z, this._quat.w],
       yawDeg: (this.slipAngle * 180) / Math.PI,
       steerRad: this.steerAngle,

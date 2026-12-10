@@ -1,6 +1,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
 import "./styles.css";
 import { setupCarRig } from "./carRig.js";
@@ -8,14 +12,19 @@ import { PlayerDriftPhysics, ChaseDriftAI, resolveCarCollision } from "./carPhys
 import { DriftSmokeSystem } from "./smokeSystem.js";
 import { SkidMarkSystem } from "./skidMarks.js";
 
+/**
+ * Procedural HDR Automotive Studio Cyclorama Environment for crisp car paint clearcoat reflections,
+ * horizon contrast lines, and glowing overhead softbox light banks.
+ */
 function createStudioEnvironment(renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
+  const disposables = [];
 
-  // Bright minimalist studio dome for crisp automotive clearcoat reflections
-  const domeGeo = new THREE.SphereGeometry(60, 32, 16);
+  const domeGeo = new THREE.SphereGeometry(60, 48, 24);
   const domeMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
+    toneMapped: false,
     vertexShader: /* glsl */ `
       varying vec3 vPos;
       void main() {
@@ -27,23 +36,98 @@ function createStudioEnvironment(renderer) {
       varying vec3 vPos;
       void main() {
         vec3 d = normalize(vPos);
-        vec3 floorCol = vec3(0.92, 0.93, 0.96);
-        vec3 horizonCol = vec3(0.99, 0.99, 1.00);
-        vec3 zenithCol = vec3(0.84, 0.88, 0.95);
-        vec3 col = d.y >= 0.0
-          ? mix(horizonCol, zenithCol, pow(d.y, 0.65))
-          : mix(horizonCol, floorCol, clamp(-d.y * 2.0, 0.0, 1.0));
-        // Soft overhead studio light strips for sleek car body highlights
-        float strip1 = smoothstep(0.92, 0.985, abs(d.y * 0.7 + d.x * 0.5));
-        col += vec3(0.45) * strip1;
+
+        // Clean dark horizon blocker creates razor-sharp metallic & window reflections on car flanks
+        float horizonBand = 1.0 - smoothstep(0.0, 0.22, abs(d.y - 0.02));
+        vec3 baseSky = mix(vec3(0.45, 0.50, 0.60), vec3(0.95, 0.97, 1.0), smoothstep(0.05, 0.72, d.y));
+        vec3 floorBounce = vec3(0.72, 0.75, 0.80);
+        vec3 col = d.y >= 0.0 ? baseSky : floorBounce;
+        col = mix(col, vec3(0.06, 0.08, 0.12), horizonBand * 0.82);
+
+        // Smooth studio cove glow behind primary sun key azimuth
+        float keyGlow = pow(max(0.0, dot(d, normalize(vec3(0.55, 0.48, 0.42)))), 14.0);
+        col += vec3(1.6, 1.48, 1.32) * keyGlow;
+
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
   envScene.add(new THREE.Mesh(domeGeo, domeMat));
-  const envRT = pmrem.fromScene(envScene, 0.03);
+  disposables.push(domeGeo, domeMat);
+
+  // Discrete HDR softbox strips & negative-fill blockers (car commercial showroom lighting)
+  const panelGeo = new THREE.PlaneGeometry(1, 1);
+  disposables.push(panelGeo);
+
+  const panels = [
+    // Overhead primary softbox array
+    { pos: [0, 26, 0], look: [0, 0, 0], scale: [46, 5.5, 1], color: [5.5, 5.4, 5.2] },
+    { pos: [11, 24, 9], look: [0, 0, 0], scale: [34, 3.2, 1], color: [4.2, 4.6, 5.2] },
+    { pos: [-12, 24, -8], look: [0, 0, 0], scale: [34, 3.2, 1], color: [4.8, 4.4, 3.8] },
+    // Low side-body specular sweep ribbons
+    { pos: [28, 7.5, 4], look: [0, 2, 0], scale: [38, 2.2, 1], color: [3.8, 3.6, 3.3] },
+    { pos: [-28, 8.0, -4], look: [0, 2, 0], scale: [38, 2.0, 1], color: [2.8, 3.5, 4.8] },
+    // Dark negative-fill vertical cards for deep chrome/glass contrast
+    { pos: [0, 6.5, 30], look: [0, 2, 0], scale: [36, 9, 1], color: [0.02, 0.025, 0.035] },
+    { pos: [0, 6.5, -30], look: [0, 2, 0], scale: [36, 9, 1], color: [0.02, 0.025, 0.035] },
+  ];
+
+  for (const p of panels) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(p.color[0], p.color[1], p.color[2]),
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(panelGeo, mat);
+    mesh.position.set(p.pos[0], p.pos[1], p.pos[2]);
+    mesh.scale.set(p.scale[0], p.scale[1], p.scale[2]);
+    mesh.lookAt(p.look[0], p.look[1], p.look[2]);
+    envScene.add(mesh);
+    disposables.push(mat);
+  }
+
+  const envRT = pmrem.fromScene(envScene, 0.025);
   pmrem.dispose();
+  for (const d of disposables) d.dispose();
   return envRT.texture;
+}
+
+/**
+ * Subtle fine-troweled seamless architectural studio floor texture (roughness & micro-bump).
+ */
+function createStudioFloorRoughnessMap(maxAnisotropy) {
+  const size = 256;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Tileable layered trig + pseudo-grain so studio floor has subtle sheen variation without tiling seams
+      const u = (x / size) * Math.PI * 2;
+      const v = (y / size) * Math.PI * 2;
+      const macro =
+        Math.sin(u * 2 + Math.cos(v * 3)) * 0.35 +
+        Math.cos(v * 2 - Math.sin(u * 4)) * 0.35 +
+        Math.sin((u + v) * 5) * 0.15;
+      const hash = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+      const grain = hash - Math.floor(hash) - 0.5;
+      const rough = THREE.MathUtils.clamp(0.76 + macro * 0.08 + grain * 0.05, 0.52, 0.94);
+      const val = Math.round(rough * 255);
+      const i = (y * size + x) * 4;
+      data[i] = val;
+      data[i + 1] = val;
+      data[i + 2] = val;
+      data[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(95, 95);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = Math.min(maxAnisotropy, 16);
+  tex.needsUpdate = true;
+  return tex;
 }
 
 async function init() {
@@ -52,28 +136,56 @@ async function init() {
   const loaderStatus = document.getElementById("loader-status");
   const loaderBar = document.getElementById("loader-bar");
 
-  // Renderer
+  // Renderer with AgX filmic tone mapping (matches Blender 5.3 filmic response)
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
     powerPreference: "high-performance",
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const pixelRatio = Math.min(window.devicePixelRatio, 2);
+  renderer.setPixelRatio(pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.02;
+
+  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
   // Scene: Full crisp white ground plane blending seamlessly into bright studio horizon
   const scene = new THREE.Scene();
   const bgColor = new THREE.Color(0xf4f6f9);
   scene.background = bgColor;
-  scene.fog = new THREE.Fog(0xf4f6f9, 110, 340);
+  scene.fog = new THREE.Fog(0xf4f6f9, 115, 350);
   scene.environment = createStudioEnvironment(renderer);
+  scene.environmentIntensity = 1.15;
 
   const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.2, 600);
   camera.position.set(-17.5, 19.0, -19.7);
+
+  // MSAA HalfFloat HDR Composer -> Subtle High-Threshold Bloom -> AgX OutputPass
+  const msaaSamples = Math.min(4, renderer.capabilities.maxSamples || 0);
+  const hdrTarget = new THREE.WebGLRenderTarget(
+    Math.max(1, Math.floor(window.innerWidth * pixelRatio)),
+    Math.max(1, Math.floor(window.innerHeight * pixelRatio)),
+    {
+      type: THREE.HalfFloatType,
+      samples: msaaSamples,
+    }
+  );
+  const composer = new EffectComposer(renderer, hdrTarget);
+  composer.setPixelRatio(pixelRatio);
+  composer.setSize(window.innerWidth, window.innerHeight);
+  composer.addPass(new RenderPass(scene, camera));
+
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.22, // crisp lens flare on headlights, braking taillights & specular chrome highlights
+    0.48,
+    1.35 // safely above sunlit white studio floor radiance so floor stays razor sharp
+  );
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
 
   const orbitControls = new OrbitControls(camera, canvas);
   orbitControls.enableDamping = true;
@@ -83,48 +195,59 @@ async function init() {
   orbitControls.maxDistance = 85.0;
   orbitControls.enabled = false;
 
-  // Studio Lights
-  const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe4e8f0, 1.35);
+  // Studio Three-Point Key + Hemisphere Bounce + Cool Edge Rim Light
+  const hemiLight = new THREE.HemisphereLight(0xfdfeff, 0xd8dfe8, 1.25);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff9f0, 2.4);
-  sunLight.position.set(22, 38, 18);
+  const sunLight = new THREE.DirectionalLight(0xfff6ea, 2.55);
+  sunLight.position.set(22, 36, 18);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
   sunLight.shadow.camera.near = 2;
-  sunLight.shadow.camera.far = 140;
-  sunLight.shadow.camera.left = -32;
-  sunLight.shadow.camera.right = 32;
-  sunLight.shadow.camera.top = 32;
-  sunLight.shadow.camera.bottom = -32;
-  sunLight.shadow.bias = -0.0004;
+  sunLight.shadow.camera.far = 120;
+  sunLight.shadow.camera.left = -26;
+  sunLight.shadow.camera.right = 26;
+  sunLight.shadow.camera.top = 26;
+  sunLight.shadow.camera.bottom = -26;
+  sunLight.shadow.bias = -0.00035;
+  sunLight.shadow.normalBias = 0.018;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // Full 3D White Land Plane
+  // Subtle cool rear rim directional light to sculpt fenders, diffusers, and carbon wings
+  const rimLight = new THREE.DirectionalLight(0xd9e8ff, 0.72);
+  rimLight.position.set(-22, 16, -24);
+  scene.add(rimLight);
+  scene.add(rimLight.target);
+
+  // Full 3D White Studio Ground Plane with subtle micro-roughness texture
+  const floorRoughMap = createStudioFloorRoughnessMap(maxAnisotropy);
   const planeGeo = new THREE.PlaneGeometry(1200, 1200);
   planeGeo.rotateX(-Math.PI / 2);
   const planeMat = new THREE.MeshStandardMaterial({
     color: 0xf7f8fb,
-    roughness: 0.88,
-    metalness: 0.02,
-    envMapIntensity: 0.75,
+    roughness: 0.92,
+    roughnessMap: floorRoughMap,
+    bumpMap: floorRoughMap,
+    bumpScale: 0.006,
+    metalness: 0.04,
+    envMapIntensity: 0.62,
   });
   const whiteGround = new THREE.Mesh(planeGeo, planeMat);
   whiteGround.receiveShadow = true;
   whiteGround.name = "WhiteLandPlane";
   scene.add(whiteGround);
 
-  // Subtle architectural grid lines so driving speed & drift radius feel razor sharp
-  const grid = new THREE.GridHelper(960, 96, 0xd4dbe6, 0xe6ebf2);
+  // Crisp architectural grid lines so driving speed & drift radius feel razor sharp
+  const grid = new THREE.GridHelper(960, 96, 0xcad3e0, 0xe3e8f1);
   grid.position.y = 0.004;
   grid.material.transparent = true;
-  grid.material.opacity = 0.65;
+  grid.material.opacity = 0.62;
   scene.add(grid);
 
-  // Tire skid marks + drift smoke
-  const skidMarks = new SkidMarkSystem(scene, 1800);
-  const smokeSystem = new DriftSmokeSystem(scene, 240);
+  // Tire skid marks + single-draw-call volumetric shader drift smoke
+  const skidMarks = new SkidMarkSystem(scene, 2800);
+  const smokeSystem = new DriftSmokeSystem(scene, 520);
 
   // Load both GT-R 3D models
   loaderStatus.textContent = "Loading 2017 LB-Works GT-R R35 & 2011 GT-R GT1 #22...";
@@ -140,8 +263,8 @@ async function init() {
   ]);
 
   loaderBar.style.width = "85%";
-  const playerRig = setupCarRig(lbGltf.scene, "LBWorks_GTR", true);
-  const chaseRig = setupCarRig(gt1Gltf.scene, "GT1_JRM22", false);
+  const playerRig = setupCarRig(lbGltf.scene, "LBWorks_GTR", true, maxAnisotropy);
+  const chaseRig = setupCarRig(gt1Gltf.scene, "GT1_JRM22", false, maxAnisotropy);
   scene.add(playerRig.root);
   scene.add(chaseRig.root);
 
@@ -151,8 +274,8 @@ async function init() {
   playerPhysics.reset(0, 0, 0);
   chaseAI.reset(playerPhysics.pos, playerPhysics.heading);
 
-  playerRig.applyTelemetry(playerPhysics.toTelemetry());
-  chaseRig.applyTelemetry(chaseAI.toTelemetry());
+  playerRig.applyTelemetry(playerPhysics.toTelemetry(), 0.016);
+  chaseRig.applyTelemetry(chaseAI.toTelemetry(), 0.016);
 
   loaderBar.style.width = "100%";
   loaderStatus.textContent = "Ready to drive!";
@@ -243,9 +366,13 @@ async function init() {
   window.addEventListener("blur", () => keys.clear());
 
   window.addEventListener("resize", () => {
+    const pr = Math.min(window.devicePixelRatio, 2);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
+    renderer.setPixelRatio(pr);
     renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setPixelRatio(pr);
+    composer.setSize(window.innerWidth, window.innerHeight);
   });
 
   // ---------------------------------------------------------------------------
@@ -262,7 +389,9 @@ async function init() {
   const smoothLook = new THREE.Vector3(0, 0.4, -2.2);
   const camYawBlend = { value: 0 };
   const tmpDelta = new THREE.Vector3();
-  const sunOffset = new THREE.Vector3(24, 38, 18);
+  const sunOffset = new THREE.Vector3(22, 36, 18);
+  const rimOffset = new THREE.Vector3(-22, 16, -24);
+  smokeSystem.setSunDirection(sunOffset);
   let camShake = 0;
 
   function wrapAngle(a) {
@@ -286,19 +415,21 @@ async function init() {
 
     const leadTel = playerPhysics.toTelemetry();
     const chaseTel = chaseAI.toTelemetry();
-    playerRig.applyTelemetry(leadTel);
-    chaseRig.applyTelemetry(chaseTel);
+    playerRig.applyTelemetry(leadTel, dt);
+    chaseRig.applyTelemetry(chaseTel, dt);
 
-    // Keep shadow map frustum locked around both cars
+    // Keep shadow map frustum & rim fill locked tightly around both cars
     sunLight.target.position.copy(playerPhysics.pos);
     sunLight.position.copy(playerPhysics.pos).add(sunOffset);
+    rimLight.target.position.copy(playerPhysics.pos);
+    rimLight.position.copy(playerPhysics.pos).add(rimOffset);
 
-    // Skid marks & tire smoke
-    skidMarks.recordCar(playerRig, leadTel.smoke);
-    skidMarks.recordCar(chaseRig, chaseTel.smoke);
+    // Skid marks & volumetric drift smoke
+    skidMarks.recordCar(playerRig, leadTel.smoke, leadTel.braking);
+    skidMarks.recordCar(chaseRig, chaseTel.smoke, chaseTel.braking);
     smokeSystem.update(dt, [
-      [playerRig, leadTel.smoke],
-      [chaseRig, chaseTel.smoke],
+      [playerRig, leadTel],
+      [chaseRig, chaseTel],
     ]);
 
     // Smooth camera follow (blends heading + velocity direction so drifts look epic!)
@@ -373,7 +504,7 @@ async function init() {
     driftBadge.textContent = playerPhysics.isDrifting ? "TANDEM DRIFT" : velSpeed > 1.5 ? "CRUISING" : "READY";
     driftBadge.classList.toggle("drifting", playerPhysics.isDrifting);
 
-    renderer.render(scene, camera);
+    composer.render();
   }
 
   animate();
