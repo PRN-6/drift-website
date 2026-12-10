@@ -1150,6 +1150,8 @@ function resolveLetterPairCollision(a, b) {
   }
 }
 
+const _activeLetters = [];
+
 /**
  * Integrates dynamic 3D portfolio letter physics (sliding friction, car-to-letter impacts, domino collisions).
  */
@@ -1168,19 +1170,29 @@ export function stepDynamicLetters(dt, letters, cars) {
     }
   }
 
+  _activeLetters.length = 0;
+  for (let i = 0; i < letters.length; i++) {
+    const b = letters[i];
+    if (
+      b.vel.lengthSq() >= 0.0002 ||
+      Math.abs(b.yawRate) >= 0.001 ||
+      Math.abs(b.tiltX) >= 0.001 ||
+      Math.abs(b.tiltZ) >= 0.001 ||
+      Math.abs(b.tiltVelX) >= 0.002 ||
+      Math.abs(b.tiltVelZ) >= 0.002
+    ) {
+      _activeLetters.push(b);
+    }
+  }
+
+  if (_activeLetters.length === 0) return { playerImpact };
+
   for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < letters.length; i++) {
-      const a = letters[i];
-      for (let j = i + 1; j < letters.length; j++) {
+    for (let i = 0; i < _activeLetters.length; i++) {
+      const a = _activeLetters[i];
+      for (let j = 0; j < letters.length; j++) {
         const b = letters[j];
-        if (
-          a.vel.lengthSq() < 0.0004 &&
-          b.vel.lengthSq() < 0.0004 &&
-          Math.abs(a.yawRate) < 0.002 &&
-          Math.abs(b.yawRate) < 0.002
-        ) {
-          continue;
-        }
+        if (a === b) continue;
         resolveLetterPairCollision(a, b);
       }
     }
@@ -1190,7 +1202,8 @@ export function stepDynamicLetters(dt, letters, cars) {
   const angDecay = Math.exp(-4.8 * dt);
   const tiltDecay = Math.exp(-8.5 * dt);
 
-  for (const b of letters) {
+  for (let i = 0; i < _activeLetters.length; i++) {
+    const b = _activeLetters[i];
     b.pos.addScaledVector(b.vel, dt);
     b.heading = wrapAngle(b.heading + b.yawRate * dt);
     b.vel.multiplyScalar(linDecay);

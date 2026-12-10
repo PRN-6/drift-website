@@ -287,7 +287,7 @@ async function init() {
   if (spawnZone === "paddock") {
     playerPhysics.reset(-23, 6, -Math.PI / 4);
   } else if (spawnZone === "about") {
-    playerPhysics.reset(22, -3, Math.PI / 4);
+    playerPhysics.reset(23, -11, Math.PI / 4);
   } else {
     playerPhysics.reset(0, 0, 0);
   }
@@ -455,6 +455,7 @@ async function init() {
       sayHiCount.textContent = "119";
       sayHiBtn.textContent = "[SAID HI]";
       sayHiBtn.classList.add("said");
+      portfolioWorld.setAboutSaidHi(true);
     });
   }
 

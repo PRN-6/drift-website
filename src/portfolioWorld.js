@@ -12,7 +12,7 @@ const PADDOCK_POS = { x: -24, z: 15 };
 const PADDOCK_HEADING = (-3 * Math.PI) / 4;
 const BAY_SPACING = 3.20;
 
-const ABOUT_POS = { x: 25, z: 0 };
+const ABOUT_POS = { x: 31, z: -3 };
 const ABOUT_HEADING = (-3 * Math.PI) / 4;
 
 const EXTRA_CAR_DEFS = [
@@ -130,128 +130,157 @@ function addGuideChevrons(targetPos, chevGeo, chevMat, distances, group) {
   }
 }
 
-function createAboutFloorTexture() {
-  const w = 2048;
-  const h = 1440;
+const EXTRA_FONT_GLYPHS = {
+  "\u00b7": { ha: 380, o: "m 140 240 l 240 240 l 240 340 l 140 340" }, // ·
+  "'": { ha: 260, o: "m 95 490 l 165 490 l 190 710 l 80 710" },
+  '"': { ha: 440, o: "m 75 490 l 145 490 l 170 710 l 60 710 m 255 490 l 325 490 l 350 710 l 240 710" },
+  "\u2014": { ha: 720, o: "m 40 250 l 680 250 l 680 330 l 40 330" }, // —
+  "[": { ha: 360, o: "m 80 -100 l 300 -100 l 300 -15 l 175 -15 l 175 635 l 300 635 l 300 720 l 80 720" },
+  "]": { ha: 360, o: "m 60 -100 l 280 -100 l 280 720 l 60 720 l 60 635 l 185 635 l 185 -15 l 60 -15" },
+  "\u2193": { ha: 560, o: "m 245 190 l 245 700 l 315 700 l 315 190 l 435 190 l 280 -20 l 125 190" }, // ↓
+  "\u2197": { ha: 620, o: "m 110 75 l 415 380 l 285 380 l 285 450 l 540 450 l 540 195 l 470 195 l 470 325 l 165 20" }, // ↗
+  "\u2726": { ha: 640, o: "m 320 690 l 395 405 l 680 330 l 395 255 l 320 -30 l 245 255 l -40 330 l 245 405" }, // ✦
+};
+
+const AUGMENTED_FONT_DATA = {
+  ...boldFontData,
+  glyphs: { ...boldFontData.glyphs, ...EXTRA_FONT_GLYPHS },
+};
+
+function createGlyphCache(font) {
+  const cache = new Map();
+  return (ch, opts) => {
+    const {
+      size,
+      depth,
+      curveSegments = 3,
+      bevelEnabled = false,
+      bevelThickness = 0.03,
+      bevelSize = 0.025,
+      bevelSegments = 1,
+      scaleX = 1.0,
+      italicShear = 0.0,
+    } = opts;
+    const key = `${ch}|${size}|${depth}|${curveSegments}|${bevelEnabled ? bevelThickness : 0}|${scaleX}|${italicShear}`;
+    if (cache.has(key)) return cache.get(key);
+
+    const geo = new TextGeometry(ch, {
+      font,
+      size,
+      depth,
+      curveSegments,
+      bevelEnabled,
+      bevelThickness,
+      bevelSize,
+      bevelSegments,
+    });
+    if (scaleX !== 1.0) {
+      geo.scale(scaleX, 1.0, 1.0);
+    }
+    if (italicShear !== 0.0) {
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        pos.setX(i, pos.getX(i) + pos.getY(i) * italicShear);
+      }
+      pos.needsUpdate = true;
+    }
+    // Lay thick 3D letter flat face-up on floor: +X right, -Z letter up, +Y extrude height upward
+    geo.rotateX(-Math.PI / 2);
+    geo.computeBoundingBox();
+    const box = geo.boundingBox;
+    const width = box.max.x - box.min.x;
+    const depthZ = box.max.z - box.min.z;
+    const centerX = (box.min.x + box.max.x) * 0.5;
+    const centerZ = (box.min.z + box.max.z) * 0.5;
+    geo.translate(-centerX, -box.min.y, -centerZ);
+    geo.computeBoundingBox();
+
+    const entry = { geo, width, depth: depthZ, centerX, centerZ };
+    cache.set(key, entry);
+    return entry;
+  };
+}
+
+function layoutRowGlyphs(getGlyph, text, opts) {
+  const { size, scaleX = 1.0, trackingFactor = 0.075 } = opts;
+  const scale = (size / AUGMENTED_FONT_DATA.resolution) * scaleX;
+  const tracking = size * trackingFactor;
+
+  const items = [];
+  let cursorX = 0;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  for (const ch of text) {
+    const glyph = AUGMENTED_FONT_DATA.glyphs[ch] || AUGMENTED_FONT_DATA.glyphs[" "];
+    const adv = (glyph?.ha || 400) * scale;
+    if (ch === " ") {
+      cursorX += adv + tracking;
+      continue;
+    }
+    const entry = getGlyph(ch, opts);
+    items.push({
+      ch,
+      entry,
+      localX: cursorX + entry.centerX,
+      localZ: entry.centerZ,
+      width: entry.width,
+      depth: entry.depth,
+    });
+    minZ = Math.min(minZ, entry.centerZ - entry.depth * 0.5);
+    maxZ = Math.max(maxZ, entry.centerZ + entry.depth * 0.5);
+    cursorX += adv + tracking;
+  }
+
+  const totalWidth = Math.max(0, cursorX - tracking);
+  const centerX =
+    items.length > 0
+      ? (items[0].localX - items[0].width * 0.5 + items[items.length - 1].localX + items[items.length - 1].width * 0.5) * 0.5
+      : totalWidth * 0.5;
+  const leftEdge = items.length > 0 ? items[0].localX - items[0].width * 0.5 : 0;
+  const centerZ = items.length > 0 ? (minZ + maxZ) * 0.5 : 0;
+  return {
+    items,
+    totalWidth,
+    centerX,
+    leftEdge,
+    centerZ,
+    rowDepth: Math.max(0.25, maxZ - minZ),
+  };
+}
+
+function createAboutBorderTexture() {
+  const w = 512;
+  const h = 360;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, w, h);
+
+  // Subtle architectural floor slab framing under the 3D About text (zero 2D typography)
+  const pad = 12;
+  ctx.fillStyle = "rgba(232, 236, 241, 0.58)";
+  ctx.fillRect(pad, pad, w - pad * 2, h - pad * 2);
+
+  ctx.strokeStyle = "rgba(31, 36, 44, 0.14)";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
+
+  ctx.strokeStyle = "rgba(31, 36, 44, 0.34)";
+  ctx.lineWidth = 4;
+  const bLen = 28;
+  ctx.beginPath();
+  ctx.moveTo(pad, pad + bLen); ctx.lineTo(pad, pad); ctx.lineTo(pad + bLen, pad);
+  ctx.moveTo(w - pad - bLen, pad); ctx.lineTo(w - pad, pad); ctx.lineTo(w - pad, pad + bLen);
+  ctx.moveTo(pad, h - pad - bLen); ctx.lineTo(pad, h - pad); ctx.lineTo(pad + bLen, h - pad);
+  ctx.moveTo(w - pad - bLen, h - pad); ctx.lineTo(w - pad, h - pad); ctx.lineTo(w - pad, h - pad - bLen);
+  ctx.stroke();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-
-  const paint = () => {
-    ctx.clearRect(0, 0, w, h);
-
-    // Subtle frosted architectural stone/concrete studio plate matching world palette
-    const pad = 34;
-    ctx.fillStyle = "rgba(232, 236, 241, 0.88)";
-    ctx.fillRect(pad, pad, w - pad * 2, h - pad * 2);
-
-    ctx.strokeStyle = "rgba(31, 36, 44, 0.16)";
-    ctx.lineWidth = 4;
-    ctx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
-
-    // Architectural corner brackets
-    ctx.strokeStyle = "rgba(31, 36, 44, 0.36)";
-    ctx.lineWidth = 7;
-    const bLen = 68;
-    ctx.beginPath();
-    ctx.moveTo(pad, pad + bLen); ctx.lineTo(pad, pad); ctx.lineTo(pad + bLen, pad);
-    ctx.moveTo(w - pad - bLen, pad); ctx.lineTo(w - pad, pad); ctx.lineTo(w - pad, pad + bLen);
-    ctx.moveTo(pad, h - pad - bLen); ctx.lineTo(pad, h - pad); ctx.lineTo(pad + bLen, h - pad);
-    ctx.moveTo(w - pad - bLen, h - pad); ctx.lineTo(w - pad, h - pad); ctx.lineTo(w - pad, h - pad - bLen);
-    ctx.stroke();
-
-    const left = 104;
-    let y = 148;
-
-    // Eyebrow
-    ctx.fillStyle = "#4d5562";
-    ctx.font = "500 30px 'JetBrains Mono', monospace";
-    ctx.textAlign = "left";
-    ctx.fillText("PRINSON ROYAL NAZARETH \u00B7 DEVELOPER & BUILDER", left, y);
-    y += 136;
-
-    // Hero Condensed Headline (4 lines matching reference screenshot with balanced right padding)
-    ctx.fillStyle = "#1f242c";
-    ctx.font = "700 104px 'Anton', 'Arial Narrow', Impact, sans-serif";
-    const lines = [
-      "I LOVE CLEAN CODE, ELEGANT",
-      "TYPOGRAPHY, MODERN DEVELOPER",
-      "TOOLING, AND SELF-HOSTED SOFTWARE",
-      "WHERE YOU OWN YOUR DATA.",
-    ];
-    for (const line of lines) {
-      ctx.fillText(line, left, y);
-      y += 116;
-    }
-
-    y += 42;
-    // Bio paragraph
-    ctx.fillStyle = "#363d48";
-    ctx.font = "500 42px 'JetBrains Mono', monospace";
-    const bioLines = [
-      "I'm a developer with a deep passion for building",
-      "clean, performant, and user-focused digital",
-      "experiences.",
-    ];
-    for (const bl of bioLines) {
-      ctx.fillText(bl, left, y);
-      y += 62;
-    }
-
-    y += 38;
-    // Houtarou Oreki italic quote
-    ctx.fillStyle = "#626d7d";
-    ctx.font = "italic 400 37px 'JetBrains Mono', monospace";
-    const quoteLines = [
-      '"If I don\'t have to do it, I won\'t. If I have',
-      'to do it, I\'ll make it quick." \u2014 Houtarou Oreki',
-    ];
-    for (const ql of quoteLines) {
-      ctx.fillText(ql, left, y);
-      y += 54;
-    }
-
-    // Bottom rule + stats metadata bar
-    const ruleY = h - 220;
-    ctx.strokeStyle = "rgba(31, 36, 44, 0.16)";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(left, ruleY);
-    ctx.lineTo(w - left, ruleY);
-    ctx.stroke();
-
-    ctx.fillStyle = "#4d5562";
-    ctx.font = "600 32px 'JetBrains Mono', monospace";
-    ctx.fillText("03 FLAGSHIPS  \u00B7  09+ REPOS  \u00B7  11 STACK  \u00B7  SOUND OFF", left, ruleY + 62);
-
-    ctx.fillStyle = "#1f242c";
-    ctx.textAlign = "right";
-    ctx.fillText("RESUME.PDF \u21E3", w - left, ruleY + 62);
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#1f242c";
-    ctx.fillText("[SAY HI]", left, ruleY + 122);
-    ctx.fillStyle = "#2c74b3";
-    ctx.fillText("\u2726 118", left + 195, ruleY + 122);
-    ctx.fillStyle = "#5b6472";
-    ctx.fillText("CHAI \u2197", left + 355, ruleY + 122);
-
-    ctx.fillStyle = "rgba(214, 52, 24, 0.85)";
-    ctx.textAlign = "right";
-    ctx.fillText("03 // ABOUT ME", w - left, ruleY + 122);
-
-    tex.needsUpdate = true;
-  };
-
-  paint();
-  if (typeof document !== "undefined" && document.fonts?.ready) {
-    document.fonts.ready.then(paint);
-  }
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -300,134 +329,99 @@ function createZonePadTexture(label, accentSub) {
   return tex;
 }
 
-/**
- * Generates an independent thick dynamic 3D mesh & rigid-body descriptor for every visible letter in a row.
- */
-function buildRowLetterBodies(font, text, size, height, rowOffsetZ, mat, parentGroup) {
-  const scale = size / boldFontData.resolution;
-  const tracking = size * 0.085; // Clean gap avoids bevel touching neighbor colliders at rest
-  const bevel = 0.04;
-  const bevelSize = 0.032;
+function buildDynamicTextRow(getGlyph, text, rowOffsetZ, mat, parentGroup, opts) {
+  const {
+    origin = LANDMARK_POS,
+    heading = LANDMARK_HEADING,
+    align = "center",
+    alignX = 0,
+    receiveShadow = true,
+  } = opts;
+  const row = layoutRowGlyphs(getGlyph, text, opts);
+  const anchorShift = align === "left" ? row.leftEdge - alignX : row.centerX - alignX;
 
-  const built = [];
-  let cursorX = 0;
-  let minZRow = Infinity;
-  let maxZRow = -Infinity;
+  const bodies = row.items.map((item) => {
+    const lx = item.localX - anchorShift;
+    const lz = item.localZ - row.centerZ + rowOffsetZ;
+    const { x: wx, z: wz } = localToWorld(origin, heading, lx, lz);
 
-  for (const ch of text) {
-    const glyph = boldFontData.glyphs[ch] || boldFontData.glyphs[" "];
-    const adv = (glyph?.ha || 400) * scale;
-    if (ch === " ") {
-      cursorX += adv + tracking;
-      continue;
-    }
-
-    const geo = new TextGeometry(ch, {
-      font,
-      size,
-      depth: height,
-      curveSegments: 5,
-      bevelEnabled: true,
-      bevelThickness: bevel,
-      bevelSize,
-      bevelSegments: 1,
-    });
-    // Lay thick 3D letter flat face-up on floor: +X right, -Z letter up, +Y extrude height upward
-    geo.rotateX(-Math.PI / 2);
-    geo.computeBoundingBox();
-    const box = geo.boundingBox;
-
-    const width = box.max.x - box.min.x;
-    const depth = box.max.z - box.min.z;
-    const centerX = (box.min.x + box.max.x) * 0.5;
-    const centerZ = (box.min.z + box.max.z) * 0.5;
-
-    minZRow = Math.min(minZRow, box.min.z);
-    maxZRow = Math.max(maxZRow, box.max.z);
-
-    // Recenter each glyph geometry cleanly on its own center of mass with bottom flush at Y = 0
-    geo.translate(-centerX, -box.min.y, -centerZ);
-    geo.computeBoundingBox();
-
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(item.entry.geo, mat);
     mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = receiveShadow;
     mesh.rotation.order = "YXZ";
+    mesh.position.set(wx, 0, wz);
+    mesh.rotation.set(0, heading, 0);
     parentGroup.add(mesh);
 
-    built.push({
-      char: ch,
+    const area = item.width * item.depth;
+    return {
+      char: item.ch,
       mesh,
-      localX: cursorX + centerX,
-      localZ: centerZ,
-      hx: Math.max(0.18, width * 0.46),
-      hz: Math.max(0.24, depth * 0.46),
-      width,
-      depth,
-    });
-
-    cursorX += adv + tracking;
-  }
-
-  const totalWidth = Math.max(0, cursorX - tracking);
-  const rowCenterX =
-    built.length > 0
-      ? (built[0].localX - built[0].width * 0.5 + built[built.length - 1].localX + built[built.length - 1].width * 0.5) * 0.5
-      : totalWidth * 0.5;
-  const rowCenterZ = (minZRow + maxZRow) * 0.5;
-
-  const cosH = Math.cos(LANDMARK_HEADING);
-  const sinH = Math.sin(LANDMARK_HEADING);
-
-  const bodies = built.map((b) => {
-    const lx = b.localX - rowCenterX;
-    const lz = b.localZ - rowCenterZ + rowOffsetZ;
-    const { x: wx, z: wz } = localToWorld(LANDMARK_POS, LANDMARK_HEADING, lx, lz);
-
-    const area = b.width * b.depth;
-    const mass = Math.max(130, Math.min(340, area * 125));
-
-    const body = {
-      char: b.char,
-      mesh: b.mesh,
       homePos: { x: wx, z: wz },
-      homeHeading: LANDMARK_HEADING,
+      homeHeading: heading,
       pos: new THREE.Vector3(wx, 0, wz),
       vel: new THREE.Vector3(0, 0, 0),
-      heading: LANDMARK_HEADING,
+      heading,
       yawRate: 0,
-      hx: b.hx,
-      hz: b.hz,
-      mass,
+      hx: Math.max(0.14, item.width * 0.45),
+      hz: Math.max(0.18, item.depth * 0.45),
+      mass: Math.max(75, Math.min(340, area * 125)),
       tiltX: 0,
       tiltZ: 0,
       tiltVelX: 0,
       tiltVelZ: 0,
     };
-
-    body.mesh.position.set(wx, 0, wz);
-    body.mesh.rotation.set(0, LANDMARK_HEADING, 0);
-    return body;
   });
 
-  return {
-    bodies,
-    totalWidth,
-    rowDepth: Math.max(0.5, maxZRow - minZRow),
-  };
+  return { bodies, totalWidth: row.totalWidth, rowDepth: row.rowDepth };
+}
+
+function appendStaticTextGeometries(getGlyph, text, rowOffsetZ, opts, bucket) {
+  const { origin = ABOUT_POS, heading = ABOUT_HEADING, align = "left", alignX = 0 } = opts;
+  const row = layoutRowGlyphs(getGlyph, text, opts);
+  let anchorShift = row.centerX - alignX;
+  if (align === "left") anchorShift = row.leftEdge - alignX;
+  else if (align === "right") anchorShift = row.leftEdge + row.totalWidth - alignX;
+
+  for (const item of row.items) {
+    const lx = item.localX - anchorShift;
+    const lz = item.localZ - row.centerZ + rowOffsetZ;
+    const { x: wx, z: wz } = localToWorld(origin, heading, lx, lz);
+    const g = item.entry.geo.clone();
+    g.rotateY(heading);
+    g.translate(wx, 0, wz);
+    bucket.push(g);
+  }
+  return row.totalWidth;
+}
+
+function finalizeStaticBatch(geoms, mat, parentGroup, castShadow = true) {
+  if (geoms.length === 0) return null;
+  const merged = geoms.length === 1 ? geoms[0] : mergeGeometries(geoms, false);
+  for (const g of geoms) {
+    if (g !== merged) g.dispose();
+  }
+  if (!merged) return null;
+  const mesh = new THREE.Mesh(merged, mat);
+  mesh.castShadow = castShadow;
+  mesh.receiveShadow = false;
+  parentGroup.add(mesh);
+  return mesh;
 }
 
 /**
  * Builds the 3D driving portfolio spatial landmarks:
  * - Thick, flat matte-black knockable 3D letter blocks ("PRINSON ROYAL NAZARETH") with full rigid-body physics
- * - Subtle directional floor chevrons from spawn & zone discovery pad
+ * - Race Paddock parking zone with 5 optimized GLB vehicles
+ * - Zone 03 full 3D extruded About installation with smashable 3D headline letters & raised 3D bio/quote/actions
  */
 export function createPortfolioWorld(scene) {
   const group = new THREE.Group();
   group.name = "PortfolioWorld";
   scene.add(group);
 
-  const font = new FontLoader().parse(boldFontData);
+  const font = new FontLoader().parse(AUGMENTED_FONT_DATA);
+  const getGlyph = createGlyphCache(font);
 
   // Satin matte obsidian black material: fast standard PBR without expensive clearcoat overhead
   const letterBlackMat = new THREE.MeshStandardMaterial({
@@ -438,23 +432,37 @@ export function createPortfolioWorld(scene) {
   });
 
   // Chunky ~0.72m tall beveled flat blocks (hood/fender height of GT-Rs for satisfying smashing!)
-  const extrudeHeight = 0.64;
-  const gapZ = 0.88;
-  const topRow = buildRowLetterBodies(font, "PRINSON", 2.55, extrudeHeight, -1.65, letterBlackMat, group);
-  const bottomRow = buildRowLetterBodies(
-    font,
+  const landmarkOpts = {
+    origin: LANDMARK_POS,
+    heading: LANDMARK_HEADING,
+    curveSegments: 5,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.032,
+    bevelSegments: 1,
+    trackingFactor: 0.085,
+  };
+  const topRow = buildDynamicTextRow(getGlyph, "PRINSON", -1.65, letterBlackMat, group, {
+    ...landmarkOpts,
+    size: 2.55,
+    depth: 0.64,
+  });
+  const bottomRow = buildDynamicTextRow(
+    getGlyph,
     "ROYAL NAZARETH",
-    1.95,
-    extrudeHeight,
-    topRow.rowDepth * 0.5 + gapZ * 0.5 + 0.15,
+    topRow.rowDepth * 0.5 + 0.88 * 0.5 + 0.15,
     letterBlackMat,
-    group
+    group,
+    {
+      ...landmarkOpts,
+      size: 1.95,
+      depth: 0.64,
+    }
   );
   // Adjust topRow Z offset symmetrically based on actual row depths
-  const symTopShift = -(bottomRow.rowDepth * 0.5 + gapZ * 0.5 - 1.65);
+  const symTopShift = -(bottomRow.rowDepth * 0.5 + 0.88 * 0.5 - 1.65);
   const sinH = Math.sin(LANDMARK_HEADING);
   for (const b of topRow.bodies) {
-    // Re-shift local Z cleanly using symTopShift
     const dz = symTopShift * Math.cos(LANDMARK_HEADING);
     const dx = symTopShift * sinH;
     b.homePos.x += dx;
@@ -467,7 +475,7 @@ export function createPortfolioWorld(scene) {
 
   // Minimalist corner bracket framing placed flat on the floor beneath the letter arrangement
   const padWidth = Math.max(topRow.totalWidth, bottomRow.totalWidth) + 3.2;
-  const padDepth = topRow.rowDepth + bottomRow.rowDepth + gapZ + 3.8;
+  const padDepth = topRow.rowDepth + bottomRow.rowDepth + 0.88 + 3.8;
   const padTex = createZonePadTexture("01 // PRINSON ROYAL NAZARETH", "SMASH LETTERS · R RESET");
   const padGeo = new THREE.PlaneGeometry(padWidth, padDepth);
   padGeo.rotateX(-Math.PI / 2);
@@ -507,27 +515,225 @@ export function createPortfolioWorld(scene) {
 
   addGuideChevrons(LANDMARK_POS, chevGeo, chevMat, [10.0, 12.6, 15.2], group);
   addGuideChevrons(PADDOCK_POS, chevGeo, chevMat, [10.0, 12.8, 15.6], group);
-  addGuideChevrons(ABOUT_POS, chevGeo, chevMat, [8.5, 11.0, 13.5], group);
+  addGuideChevrons(ABOUT_POS, chevGeo, chevMat, [8.5, 11.0, 13.5, 16.0], group);
 
-  // Zone 03: Editorial "ABOUT" flat floor installation (drivable surface with crisp typography)
-  const aboutW = 20.0;
-  const aboutD = 14.0;
-  const aboutTex = createAboutFloorTexture();
+  // Zone 03: Full 3D extruded editorial "ABOUT" installation laid flat on the ground
+  const aboutW = 27.6;
+  const aboutD = 18.8;
+  const aboutPadTex = createAboutBorderTexture();
   const aboutGeo = new THREE.PlaneGeometry(aboutW, aboutD);
   aboutGeo.rotateX(-Math.PI / 2);
   const aboutMat = new THREE.MeshBasicMaterial({
-    map: aboutTex,
+    map: aboutPadTex,
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.9,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
   const aboutMesh = new THREE.Mesh(aboutGeo, aboutMat);
-  aboutMesh.position.set(ABOUT_POS.x, 0.007, ABOUT_POS.z);
+  aboutMesh.position.set(ABOUT_POS.x, 0.006, ABOUT_POS.z);
   aboutMesh.rotation.y = ABOUT_HEADING;
   aboutMesh.renderOrder = 1;
   group.add(aboutMesh);
+
+  // Smashable 3D beveled black headline blocks ("I LOVE CLEAN CODE...")
+  const aboutLeftX = -12.1;
+  const aboutHeadlineMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(0x161a22),
+    metalness: 0.14,
+    roughness: 0.45,
+    envMapIntensity: 0.8,
+  });
+  const aboutHeadOpts = {
+    origin: ABOUT_POS,
+    heading: ABOUT_HEADING,
+    align: "left",
+    alignX: aboutLeftX,
+    size: 1.24,
+    scaleX: 0.78,
+    depth: 0.34,
+    curveSegments: 3,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.018,
+    bevelSegments: 1,
+    trackingFactor: 0.068,
+    receiveShadow: false,
+  };
+  const aboutHeadlineLines = [
+    ["I LOVE CLEAN CODE, ELEGANT", -6.05],
+    ["TYPOGRAPHY, MODERN DEVELOPER", -4.55],
+    ["TOOLING, AND SELF-HOSTED SOFTWARE", -3.05],
+    ["WHERE YOU OWN YOUR DATA.", -1.55],
+  ];
+  for (const [text, rowZ] of aboutHeadlineLines) {
+    const built = buildDynamicTextRow(getGlyph, text, rowZ, aboutHeadlineMat, group, aboutHeadOpts);
+    letters.push(...built.bodies);
+  }
+
+  // Batched 3D extruded relief typography for Eyebrow, Bio, Italic Quote, Rule Bar, Stats & Actions
+  const inkDarkBucket = [];
+  const inkMutedBucket = [];
+  const inkBlueBucket = [];
+  const inkRedBucket = [];
+
+  appendStaticTextGeometries(
+    getGlyph,
+    "PRINSON ROYAL NAZARETH \u00B7 DEVELOPER & BUILDER",
+    -7.6,
+    { size: 0.42, depth: 0.10, curveSegments: 2, trackingFactor: 0.09, align: "left", alignX: aboutLeftX },
+    inkMutedBucket
+  );
+
+  const bioLines = [
+    ["I'm a developer with a deep passion for building", 0.35],
+    ["clean, performant, and user-focused digital", 1.15],
+    ["experiences.", 1.95],
+  ];
+  for (const [line, rowZ] of bioLines) {
+    appendStaticTextGeometries(
+      getGlyph,
+      line,
+      rowZ,
+      { size: 0.47, depth: 0.10, curveSegments: 2, trackingFactor: 0.065, align: "left", alignX: aboutLeftX },
+      inkDarkBucket
+    );
+  }
+
+  const quoteLines = [
+    ['"If I don\'t have to do it, I won\'t. If I have', 3.1],
+    ['to do it, I\'ll make it quick." \u2014 Houtarou Oreki', 3.85],
+  ];
+  for (const [line, rowZ] of quoteLines) {
+    appendStaticTextGeometries(
+      getGlyph,
+      line,
+      rowZ,
+      {
+        size: 0.42,
+        depth: 0.09,
+        curveSegments: 2,
+        trackingFactor: 0.065,
+        italicShear: 0.22,
+        align: "left",
+        alignX: aboutLeftX,
+      },
+      inkMutedBucket
+    );
+  }
+
+  // Real 3D extruded horizontal rule strip on the floor (non-indexed to match TextGeometry)
+  const ruleGeo = new THREE.BoxGeometry(24.2, 0.055, 0.06).toNonIndexed();
+  const ruleWorld = localToWorld(ABOUT_POS, ABOUT_HEADING, 0.0, 4.95);
+  ruleGeo.rotateY(ABOUT_HEADING);
+  ruleGeo.translate(ruleWorld.x, 0.0275, ruleWorld.z);
+  inkMutedBucket.push(ruleGeo);
+
+  // Bottom Row 1: Stats + RESUME.PDF with real 3D underline bar
+  appendStaticTextGeometries(
+    getGlyph,
+    "03 FLAGSHIPS \u00B7 09+ REPOS \u00B7 11 STACK \u00B7 SOUND OFF",
+    5.8,
+    { size: 0.39, depth: 0.095, curveSegments: 2, trackingFactor: 0.07, align: "left", alignX: aboutLeftX },
+    inkMutedBucket
+  );
+  const resumeW = appendStaticTextGeometries(
+    getGlyph,
+    "RESUME.PDF \u2193",
+    5.8,
+    { size: 0.39, depth: 0.095, curveSegments: 2, trackingFactor: 0.07, align: "right", alignX: 12.1 },
+    inkDarkBucket
+  );
+  const resumeLineGeo = new THREE.BoxGeometry(resumeW, 0.05, 0.05).toNonIndexed();
+  const resumeLineWorld = localToWorld(ABOUT_POS, ABOUT_HEADING, 12.1 - resumeW * 0.5, 6.12);
+  resumeLineGeo.rotateY(ABOUT_HEADING);
+  resumeLineGeo.translate(resumeLineWorld.x, 0.025, resumeLineWorld.z);
+  inkDarkBucket.push(resumeLineGeo);
+
+  // Bottom Row 2: [SAY HI] + blue ✦ + 118/119 + CHAI ↗ + 03 // ABOUT ME
+  const sayHiW = appendStaticTextGeometries(
+    getGlyph,
+    "[SAY HI]",
+    6.75,
+    { size: 0.39, depth: 0.085, curveSegments: 2, trackingFactor: 0.07, align: "left", alignX: aboutLeftX },
+    inkDarkBucket
+  );
+  const starX = aboutLeftX + sayHiW + 0.45;
+  const starW = appendStaticTextGeometries(
+    getGlyph,
+    "\u2726",
+    6.75,
+    { size: 0.44, depth: 0.095, curveSegments: 2, align: "left", alignX: starX },
+    inkBlueBucket
+  );
+  const countX = starX + starW + 0.32;
+  const countBucket118 = [];
+  const countBucket119 = [];
+  const countW = appendStaticTextGeometries(
+    getGlyph,
+    "118",
+    6.75,
+    { size: 0.39, depth: 0.085, curveSegments: 2, trackingFactor: 0.07, align: "left", alignX: countX },
+    countBucket118
+  );
+  appendStaticTextGeometries(
+    getGlyph,
+    "119",
+    6.75,
+    { size: 0.39, depth: 0.085, curveSegments: 2, trackingFactor: 0.07, align: "left", alignX: countX },
+    countBucket119
+  );
+  appendStaticTextGeometries(
+    getGlyph,
+    "CHAI \u2197",
+    6.75,
+    {
+      size: 0.38,
+      depth: 0.08,
+      curveSegments: 2,
+      trackingFactor: 0.07,
+      align: "left",
+      alignX: countX + countW + 0.65,
+    },
+    inkMutedBucket
+  );
+  appendStaticTextGeometries(
+    getGlyph,
+    "03 // ABOUT ME",
+    6.75,
+    { size: 0.4, depth: 0.095, curveSegments: 2, trackingFactor: 0.08, align: "right", alignX: 12.1 },
+    inkRedBucket
+  );
+
+  const aboutInkMat = new THREE.MeshStandardMaterial({
+    color: 0x1e242d,
+    metalness: 0.14,
+    roughness: 0.46,
+  });
+  const aboutMutedMat = new THREE.MeshStandardMaterial({
+    color: 0x525d6d,
+    metalness: 0.10,
+    roughness: 0.54,
+  });
+  const aboutBlueMat = new THREE.MeshStandardMaterial({
+    color: 0x2c74b3,
+    metalness: 0.18,
+    roughness: 0.38,
+  });
+  const aboutRedMat = new THREE.MeshStandardMaterial({
+    color: 0xd63418,
+    metalness: 0.16,
+    roughness: 0.42,
+  });
+
+  finalizeStaticBatch(inkDarkBucket, aboutInkMat, group, true);
+  finalizeStaticBatch(inkMutedBucket, aboutMutedMat, group, true);
+  finalizeStaticBatch(inkBlueBucket, aboutBlueMat, group, true);
+  finalizeStaticBatch(inkRedBucket, aboutRedMat, group, true);
+  const count118Mesh = finalizeStaticBatch(countBucket118, aboutInkMat, group, true);
+  const count119Mesh = finalizeStaticBatch(countBucket119, aboutInkMat, group, true);
+  if (count119Mesh) count119Mesh.visible = false;
 
   // Dedicated Zone 02: Race Paddock Parking Bay for all 5 cars from extra cars/
   const obstacles = [];
@@ -619,7 +825,7 @@ export function createPortfolioWorld(scene) {
       subtitle: "Developer & Builder",
       x: ABOUT_POS.x,
       z: ABOUT_POS.z,
-      triggerRadius: 12.0,
+      triggerRadius: 15.0,
     },
   ];
 
@@ -643,6 +849,10 @@ export function createPortfolioWorld(scene) {
         b.mesh.position.set(b.homePos.x, 0, b.homePos.z);
         b.mesh.rotation.set(0, b.homeHeading, 0);
       }
+    },
+    setAboutSaidHi(said) {
+      if (count118Mesh) count118Mesh.visible = !said;
+      if (count119Mesh) count119Mesh.visible = Boolean(said);
     },
     evaluateProximity(carPos) {
       let nearest = zones[0];
