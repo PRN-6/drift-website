@@ -12,6 +12,9 @@ const PADDOCK_POS = { x: -24, z: 15 };
 const PADDOCK_HEADING = (-3 * Math.PI) / 4;
 const BAY_SPACING = 3.20;
 
+const ABOUT_POS = { x: 25, z: 0 };
+const ABOUT_HEADING = (-3 * Math.PI) / 4;
+
 const EXTRA_CAR_DEFS = [
   { id: "audi_r8c", url: "/models/parked_audi_r8c.glb", tag: "01 · AUDI R8C", hx: 0.99, hz: 2.38 },
   { id: "mclaren_650s", url: "/models/parked_mclaren_650s.glb", tag: "02 · 650S GT3", hx: 1.04, hz: 2.32 },
@@ -125,6 +128,131 @@ function addGuideChevrons(targetPos, chevGeo, chevMat, distances, group) {
     chev.renderOrder = 1;
     group.add(chev);
   }
+}
+
+function createAboutFloorTexture() {
+  const w = 2048;
+  const h = 1440;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+
+  const paint = () => {
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle frosted architectural stone/concrete studio plate matching world palette
+    const pad = 34;
+    ctx.fillStyle = "rgba(232, 236, 241, 0.88)";
+    ctx.fillRect(pad, pad, w - pad * 2, h - pad * 2);
+
+    ctx.strokeStyle = "rgba(31, 36, 44, 0.16)";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
+
+    // Architectural corner brackets
+    ctx.strokeStyle = "rgba(31, 36, 44, 0.36)";
+    ctx.lineWidth = 7;
+    const bLen = 68;
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + bLen); ctx.lineTo(pad, pad); ctx.lineTo(pad + bLen, pad);
+    ctx.moveTo(w - pad - bLen, pad); ctx.lineTo(w - pad, pad); ctx.lineTo(w - pad, pad + bLen);
+    ctx.moveTo(pad, h - pad - bLen); ctx.lineTo(pad, h - pad); ctx.lineTo(pad + bLen, h - pad);
+    ctx.moveTo(w - pad - bLen, h - pad); ctx.lineTo(w - pad, h - pad); ctx.lineTo(w - pad, h - pad - bLen);
+    ctx.stroke();
+
+    const left = 104;
+    let y = 148;
+
+    // Eyebrow
+    ctx.fillStyle = "#4d5562";
+    ctx.font = "500 30px 'JetBrains Mono', monospace";
+    ctx.textAlign = "left";
+    ctx.fillText("PRINSON ROYAL NAZARETH \u00B7 DEVELOPER & BUILDER", left, y);
+    y += 136;
+
+    // Hero Condensed Headline (4 lines matching reference screenshot with balanced right padding)
+    ctx.fillStyle = "#1f242c";
+    ctx.font = "700 104px 'Anton', 'Arial Narrow', Impact, sans-serif";
+    const lines = [
+      "I LOVE CLEAN CODE, ELEGANT",
+      "TYPOGRAPHY, MODERN DEVELOPER",
+      "TOOLING, AND SELF-HOSTED SOFTWARE",
+      "WHERE YOU OWN YOUR DATA.",
+    ];
+    for (const line of lines) {
+      ctx.fillText(line, left, y);
+      y += 116;
+    }
+
+    y += 42;
+    // Bio paragraph
+    ctx.fillStyle = "#363d48";
+    ctx.font = "500 42px 'JetBrains Mono', monospace";
+    const bioLines = [
+      "I'm a developer with a deep passion for building",
+      "clean, performant, and user-focused digital",
+      "experiences.",
+    ];
+    for (const bl of bioLines) {
+      ctx.fillText(bl, left, y);
+      y += 62;
+    }
+
+    y += 38;
+    // Houtarou Oreki italic quote
+    ctx.fillStyle = "#626d7d";
+    ctx.font = "italic 400 37px 'JetBrains Mono', monospace";
+    const quoteLines = [
+      '"If I don\'t have to do it, I won\'t. If I have',
+      'to do it, I\'ll make it quick." \u2014 Houtarou Oreki',
+    ];
+    for (const ql of quoteLines) {
+      ctx.fillText(ql, left, y);
+      y += 54;
+    }
+
+    // Bottom rule + stats metadata bar
+    const ruleY = h - 220;
+    ctx.strokeStyle = "rgba(31, 36, 44, 0.16)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(left, ruleY);
+    ctx.lineTo(w - left, ruleY);
+    ctx.stroke();
+
+    ctx.fillStyle = "#4d5562";
+    ctx.font = "600 32px 'JetBrains Mono', monospace";
+    ctx.fillText("03 FLAGSHIPS  \u00B7  09+ REPOS  \u00B7  11 STACK  \u00B7  SOUND OFF", left, ruleY + 62);
+
+    ctx.fillStyle = "#1f242c";
+    ctx.textAlign = "right";
+    ctx.fillText("RESUME.PDF \u21E3", w - left, ruleY + 62);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#1f242c";
+    ctx.fillText("[SAY HI]", left, ruleY + 122);
+    ctx.fillStyle = "#2c74b3";
+    ctx.fillText("\u2726 118", left + 195, ruleY + 122);
+    ctx.fillStyle = "#5b6472";
+    ctx.fillText("CHAI \u2197", left + 355, ruleY + 122);
+
+    ctx.fillStyle = "rgba(214, 52, 24, 0.85)";
+    ctx.textAlign = "right";
+    ctx.fillText("03 // ABOUT ME", w - left, ruleY + 122);
+
+    tex.needsUpdate = true;
+  };
+
+  paint();
+  if (typeof document !== "undefined" && document.fonts?.ready) {
+    document.fonts.ready.then(paint);
+  }
+  return tex;
 }
 
 function createZonePadTexture(label, accentSub) {
@@ -379,6 +507,27 @@ export function createPortfolioWorld(scene) {
 
   addGuideChevrons(LANDMARK_POS, chevGeo, chevMat, [10.0, 12.6, 15.2], group);
   addGuideChevrons(PADDOCK_POS, chevGeo, chevMat, [10.0, 12.8, 15.6], group);
+  addGuideChevrons(ABOUT_POS, chevGeo, chevMat, [8.5, 11.0, 13.5], group);
+
+  // Zone 03: Editorial "ABOUT" flat floor installation (drivable surface with crisp typography)
+  const aboutW = 20.0;
+  const aboutD = 14.0;
+  const aboutTex = createAboutFloorTexture();
+  const aboutGeo = new THREE.PlaneGeometry(aboutW, aboutD);
+  aboutGeo.rotateX(-Math.PI / 2);
+  const aboutMat = new THREE.MeshBasicMaterial({
+    map: aboutTex,
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const aboutMesh = new THREE.Mesh(aboutGeo, aboutMat);
+  aboutMesh.position.set(ABOUT_POS.x, 0.007, ABOUT_POS.z);
+  aboutMesh.rotation.y = ABOUT_HEADING;
+  aboutMesh.renderOrder = 1;
+  group.add(aboutMesh);
 
   // Dedicated Zone 02: Race Paddock Parking Bay for all 5 cars from extra cars/
   const obstacles = [];
@@ -462,6 +611,15 @@ export function createPortfolioWorld(scene) {
       x: PADDOCK_POS.x,
       z: PADDOCK_POS.z,
       triggerRadius: 13.5,
+    },
+    {
+      id: "about",
+      code: "03",
+      title: "ABOUT · CLEAN CODE",
+      subtitle: "Developer & Builder",
+      x: ABOUT_POS.x,
+      z: ABOUT_POS.z,
+      triggerRadius: 12.0,
     },
   ];
 

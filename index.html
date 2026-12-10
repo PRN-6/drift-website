@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&family=Space+Grotesk:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
   </head>
@@ -48,6 +48,41 @@
           <button id="btn-reset" class="action-btn pill-surface" title="Reset Cars (R)">Reset (R)</button>
         </div>
       </header>
+
+      <!-- Spatial Zone 03 About Card (slides in smoothly when parked inside ZONE 03) -->
+      <aside id="about-panel" class="about-panel pill-surface" aria-hidden="true">
+        <div class="about-header">
+          <span class="about-eyebrow">PRINSON ROYAL NAZARETH &middot; DEVELOPER &amp; BUILDER</span>
+          <button id="about-close" class="about-close" type="button" title="Close About Card">&times;</button>
+        </div>
+        <h2 class="about-headline">
+          I LOVE CLEAN CODE, ELEGANT TYPOGRAPHY, MODERN DEVELOPER TOOLING, AND SELF-HOSTED SOFTWARE WHERE YOU OWN YOUR DATA.
+        </h2>
+        <p class="about-bio">
+          I'm a developer with a deep passion for building clean, performant, and user-focused digital experiences.
+        </p>
+        <blockquote class="about-quote">
+          &ldquo;If I don't have to do it, I won't. If I have to do it, I'll make it quick.&rdquo; &mdash; Houtarou Oreki
+        </blockquote>
+        <div class="about-footer">
+          <div class="about-meta">
+            <span>03 FLAGSHIPS</span>
+            <span>&middot;</span>
+            <span>09+ REPOS</span>
+            <span>&middot;</span>
+            <span>11 STACK</span>
+            <span>&middot;</span>
+            <span>SOUND OFF</span>
+            <span>&middot;</span>
+            <span class="about-link-tag">RESUME.PDF &darr;</span>
+          </div>
+          <div class="about-actions">
+            <button id="btn-say-hi" class="about-sayhi" type="button">[SAY HI]</button>
+            <span class="about-stars">&#10022; <strong id="sayhi-count">118</strong></span>
+            <span class="about-chai">CHAI &#8599;</span>
+          </div>
+        </div>
+      </aside>
 
       <footer class="hud-bottom">
         <div class="telemetry pill-surface">

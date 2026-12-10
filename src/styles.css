@@ -367,4 +367,152 @@ body {
   .keys-hint {
     display: none;
   }
+  .about-panel {
+    max-width: 100%;
+    padding: 16px;
+  }
+  .about-headline {
+    font-size: 23px;
+  }
+}
+
+/* Zone 03 About Editorial Overlay */
+.about-panel {
+  pointer-events: none;
+  align-self: flex-start;
+  width: min(388px, 100%);
+  padding: 15px 18px 14px;
+  border-radius: 13px;
+  margin-top: 8px;
+  margin-bottom: auto;
+  opacity: 0;
+  transform: translateY(-8px) scale(0.985);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  color: #1f242c;
+}
+
+.about-panel.visible {
+  pointer-events: auto;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.about-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.about-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: #5b6472;
+}
+
+.about-close {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.about-close:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+
+.about-headline {
+  font-family: "Anton", "Arial Narrow", Impact, sans-serif;
+  font-weight: 400;
+  font-size: clamp(19px, 1.85vw, 23.5px);
+  line-height: 1.03;
+  letter-spacing: 0.005em;
+  color: #1f242c;
+  margin-bottom: 10px;
+}
+
+.about-bio {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: #3b424d;
+  margin-bottom: 8px;
+}
+
+.about-quote {
+  font-family: var(--font-mono);
+  font-style: italic;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #647080;
+  margin-bottom: 11px;
+}
+
+.about-footer {
+  border-top: 1px solid rgba(15, 23, 42, 0.12);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: #5b6472;
+}
+
+.about-meta,
+.about-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.about-link-tag {
+  color: #1f242c;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.about-sayhi {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #1f242c;
+  cursor: pointer;
+}
+
+.about-sayhi:hover,
+.about-sayhi.said {
+  color: #2563eb;
+}
+
+.about-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #2c74b3;
+  font-weight: 600;
+}
+
+.about-stars strong {
+  color: #1f242c;
+}
+
+.about-chai {
+  color: #5b6472;
+  margin-left: 4px;
 }

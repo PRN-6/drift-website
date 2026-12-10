@@ -281,10 +281,13 @@ async function init() {
   // Initialize drift physics & autonomous chase AI
   const playerPhysics = new PlayerDriftPhysics();
   const chaseAI = new ChaseDriftAI();
-  // Spawn facing Zone 01 or directly in front of Zone 02 Paddock when ?spawn=paddock is set
+  // Spawn facing Zone 01, Zone 02 Paddock (?spawn=paddock), or Zone 03 About (?spawn=about)
   const urlParams = new URLSearchParams(window.location.search);
-  if (urlParams.get("spawn") === "paddock") {
+  const spawnZone = urlParams.get("spawn");
+  if (spawnZone === "paddock") {
     playerPhysics.reset(-23, 6, -Math.PI / 4);
+  } else if (spawnZone === "about") {
+    playerPhysics.reset(22, -3, Math.PI / 4);
   } else {
     playerPhysics.reset(0, 0, 0);
   }
@@ -430,6 +433,30 @@ async function init() {
   const zoneCode = document.getElementById("zone-code");
   const zoneName = document.getElementById("zone-name");
   const zoneDist = document.getElementById("zone-dist");
+  const aboutPanel = document.getElementById("about-panel");
+  const aboutCloseBtn = document.getElementById("about-close");
+  const sayHiBtn = document.getElementById("btn-say-hi");
+  const sayHiCount = document.getElementById("sayhi-count");
+
+  let aboutDismissed = false;
+  let lastAboutVisible = false;
+  aboutCloseBtn?.addEventListener("click", () => {
+    aboutDismissed = true;
+    lastAboutVisible = false;
+    aboutPanel?.classList.remove("visible");
+    aboutPanel?.setAttribute("aria-hidden", "true");
+  });
+
+  if (sayHiBtn && sayHiCount) {
+    let hiGiven = false;
+    sayHiBtn.addEventListener("click", () => {
+      if (hiGiven) return;
+      hiGiven = true;
+      sayHiCount.textContent = "119";
+      sayHiBtn.textContent = "[SAID HI]";
+      sayHiBtn.classList.add("said");
+    });
+  }
 
   const camDesiredPos = new THREE.Vector3();
   const camDesiredLook = new THREE.Vector3();
@@ -617,6 +644,16 @@ async function init() {
       if (zoneDist && distStr !== lastZoneDistStr) {
         lastZoneDistStr = distStr;
         zoneDist.textContent = distStr;
+      }
+      const inAboutZone = prox.activeZone?.id === "about";
+      if (!inAboutZone) {
+        aboutDismissed = false;
+      }
+      const shouldShowAbout = inAboutZone && !aboutDismissed;
+      if (aboutPanel && shouldShowAbout !== lastAboutVisible) {
+        lastAboutVisible = shouldShowAbout;
+        aboutPanel.classList.toggle("visible", shouldShowAbout);
+        aboutPanel.setAttribute("aria-hidden", String(!shouldShowAbout));
       }
     }
 
