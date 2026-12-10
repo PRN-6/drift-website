@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>PRINSON ROYAL NAZARETH // 3D Drift Portfolio</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -12,124 +15,7 @@
     />
   </head>
   <body>
-    <canvas id="viewport"></canvas>
-
-    <!-- Loading Overlay -->
-    <div id="loader" class="loader">
-      <div class="loader-card">
-        <div class="loader-badge">3D DRIFT PORTFOLIO</div>
-        <h1>PRINSON ROYAL NAZARETH</h1>
-        <p id="loader-status">Loading 3D portfolio arena &amp; car rigs...</p>
-        <div class="loader-bar-track">
-          <div id="loader-bar" class="loader-bar-fill"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Clean Minimal Light HUD -->
-    <div class="hud">
-      <header class="hud-top">
-        <div class="brand pill-surface">
-          <span class="brand-dot"></span>
-          <div>
-            <div class="brand-title">PRINSON ROYAL NAZARETH</div>
-            <div id="brand-sub" class="brand-sub">Driving: LB-WORKS GT-R &middot; Chase GT1 orbits when idle</div>
-          </div>
-        </div>
-
-        <div class="top-actions">
-          <div class="cam-group pill-surface">
-            <button class="cam-pill active" data-cam="topdown">1 Top-Down</button>
-            <button class="cam-pill" data-cam="chase">2 Chase</button>
-            <button class="cam-pill" data-cam="tandem">3 Tandem</button>
-            <button class="cam-pill" data-cam="orbit">4 Orbit</button>
-          </div>
-          <button id="btn-clear" class="action-btn pill-surface" title="Clear Skid Marks">Clear Marks</button>
-          <button id="btn-reset" class="action-btn pill-surface" title="Reset Cars (R)">Reset (R)</button>
-        </div>
-      </header>
-
-      <!-- Spatial Zone 03 About Card (slides in smoothly when parked inside ZONE 03) -->
-      <aside id="about-panel" class="about-panel pill-surface" aria-hidden="true">
-        <div class="about-header">
-          <span class="about-eyebrow">PRINSON ROYAL NAZARETH &middot; DEVELOPER &amp; BUILDER</span>
-          <button id="about-close" class="about-close" type="button" title="Close About Card">&times;</button>
-        </div>
-        <h2 class="about-headline">
-          I LOVE CLEAN CODE, ELEGANT TYPOGRAPHY, MODERN DEVELOPER TOOLING, AND SELF-HOSTED SOFTWARE WHERE YOU OWN YOUR DATA.
-        </h2>
-        <p class="about-bio">
-          I'm a developer with a deep passion for building clean, performant, and user-focused digital experiences.
-        </p>
-        <blockquote class="about-quote">
-          &ldquo;If I don't have to do it, I won't. If I have to do it, I'll make it quick.&rdquo; &mdash; Houtarou Oreki
-        </blockquote>
-        <div class="about-footer">
-          <div class="about-meta">
-            <span>03 FLAGSHIPS</span>
-            <span>&middot;</span>
-            <span>09+ REPOS</span>
-            <span>&middot;</span>
-            <span>11 STACK</span>
-            <span>&middot;</span>
-            <span>SOUND OFF</span>
-            <span>&middot;</span>
-            <span class="about-link-tag">RESUME.PDF &darr;</span>
-          </div>
-          <div class="about-actions">
-            <button id="btn-say-hi" class="about-sayhi" type="button">[SAY HI]</button>
-            <span class="about-stars">&#10022; <strong id="sayhi-count">118</strong></span>
-            <span class="about-chai">CHAI &#8599;</span>
-          </div>
-        </div>
-      </aside>
-
-      <!-- Spatial Zone 02 Race Paddock Car Swap Selector (opens when parked inside Open Bay) -->
-      <aside id="garage-panel" class="garage-panel pill-surface" aria-hidden="true">
-        <div class="garage-header">
-          <span class="garage-eyebrow">02 // RACE PADDOCK &middot; CAR SWAP</span>
-          <button id="garage-close" class="about-close" type="button" title="Close Swap Menu">&times;</button>
-        </div>
-        <div id="garage-parked-note" class="garage-note">
-          Parked in Open Bay &middot; Click any parked car below or on the bay to drive it
-        </div>
-        <div id="garage-list" class="garage-list"></div>
-      </aside>
-
-      <footer class="hud-bottom">
-        <div class="telemetry pill-surface">
-          <div class="tel-item">
-            <span class="tel-label">SPEED</span>
-            <span class="tel-val"><strong id="tel-speed">0</strong> km/h</span>
-          </div>
-          <div class="tel-item">
-            <span class="tel-label">DRIFT</span>
-            <span class="tel-val"><strong id="tel-slip">0.0</strong>&deg;</span>
-          </div>
-          <span id="drift-badge" class="status-badge">READY</span>
-        </div>
-
-        <div id="zone-pill" class="zone-pill pill-surface">
-          <span id="zone-code" class="zone-code">ZONE 01</span>
-          <span id="zone-name" class="zone-name">PRINSON ROYAL NAZARETH</span>
-          <span id="zone-dist" class="zone-dist">24 m &uarr;</span>
-        </div>
-
-        <div class="keys-hint pill-surface" aria-label="Driving Controls">
-          <div class="wasd-cluster">
-            <span id="key-up" class="key-cap key-top">W / &uarr;</span>
-            <span id="key-left" class="key-cap">A / &larr;</span>
-            <span id="key-down" class="key-cap">S / &darr;</span>
-            <span id="key-right" class="key-cap">D / &rarr;</span>
-          </div>
-          <div class="extra-keys">
-            <span id="key-space" class="key-cap key-wide">SPACE &middot; Handbrake Drift</span>
-            <span class="key-note">C: Camera &middot; R: Reset</span>
-          </div>
-        </div>
-      </footer>
-    </div>
-
-    <script type="module" src="/src/main.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

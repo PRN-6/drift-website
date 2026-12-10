@@ -1,17 +1,14 @@
 import * as THREE from "three";
+import type { CarRig, CarTelemetry, WheelCorner } from "../types/arena.ts";
 
-// ---------------------------------------------------------------------------
-// Procedural 2x2 FBM Turbulent Smoke Atlas (generated once in <15ms)
-// ---------------------------------------------------------------------------
-
-function hash2(x, y, seed) {
+function hash2(x: number, y: number, seed: number): number {
   let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
   n = (n ^ (n >>> 13)) | 0;
   n = Math.imul(n, 1274126177);
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
-function valueNoise2(x, y, seed) {
+function valueNoise2(x: number, y: number, seed: number): number {
   const xi = Math.floor(x);
   const yi = Math.floor(y);
   const xf = x - xi;
@@ -24,10 +21,10 @@ function valueNoise2(x, y, seed) {
   const c = hash2(xi, yi + 1, seed);
   const d = hash2(xi + 1, yi + 1, seed);
 
-  return (a + (b - a) * u) + ((c - a) + (a - b - c + d) * u) * v;
+  return a + (b - a) * u + (c - a + (a - b - c + d) * u) * v;
 }
 
-function fbm2(x, y, seed, octaves = 4) {
+function fbm2(x: number, y: number, seed: number, octaves = 4): number {
   let sum = 0;
   let amp = 0.5;
   let freq = 1.0;
@@ -41,7 +38,7 @@ function fbm2(x, y, seed, octaves = 4) {
   return sum / norm;
 }
 
-function createTurbulentSmokeAtlas() {
+function createTurbulentSmokeAtlas(): THREE.DataTexture {
   const tileSize = 128;
   const atlasSize = tileSize * 2;
   const data = new Uint8Array(atlasSize * atlasSize * 4);
@@ -58,7 +55,6 @@ function createTurbulentSmokeAtlas() {
         const ny = (y / (tileSize - 1)) * 2 - 1;
         const r = Math.hypot(nx, ny);
 
-        // Domain-warped FBM yields crisp curling vortex smoke tendrils
         const px = nx * 3.4 + 4.2;
         const py = ny * 3.4 + 4.2;
         const warpX = fbm2(px, py, seed, 3) - 0.5;
@@ -94,13 +90,49 @@ function createTurbulentSmokeAtlas() {
   return tex;
 }
 
+interface SmokeParticle {
+  active: boolean;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  age: number;
+  life: number;
+  rot: number;
+  rotVel: number;
+  startScale: number;
+  endScale: number;
+  peakOpacity: number;
+  tile: number;
+  brakeScatter: number;
+  densityBias: number;
+  curlAmp: number;
+  curlFreq: number;
+  phase: number;
+}
+
 /**
  * Single-draw-call GPU instanced volumetric-style drift smoke system.
- * Emits sculpted, fast-dissipating wheel-well trails with directional lighting contrast
- * so smoke looks dramatic behind the rear wheels without washing out the studio viewport.
  */
 export class DriftSmokeSystem {
-  constructor(scene, maxParticles = 240) {
+  readonly maxParticles: number;
+  readonly atlas: THREE.DataTexture;
+  readonly geometry: THREE.InstancedBufferGeometry;
+  readonly material: THREE.ShaderMaterial;
+  readonly mesh: THREE.Mesh;
+
+  private readonly posData: Float32Array;
+  private readonly scaleRotAlpha: Float32Array;
+  private readonly lifeData: Float32Array;
+  private readonly posAttr: THREE.InstancedBufferAttribute;
+  private readonly sraAttr: THREE.InstancedBufferAttribute;
+  private readonly lifeAttr: THREE.InstancedBufferAttribute;
+  private readonly pool: SmokeParticle[];
+  private activeCount = 0;
+  private overwriteCursor = 0;
+  private _emitAccum = 0;
+  private _time = 0;
+  private readonly _tmpWorld = new THREE.Vector3();
+
+  constructor(scene: THREE.Scene, maxParticles = 240) {
     this.maxParticles = maxParticles;
     this.atlas = createTurbulentSmokeAtlas();
 
@@ -111,8 +143,8 @@ export class DriftSmokeSystem {
     geo.attributes.uv = baseGeo.attributes.uv;
 
     this.posData = new Float32Array(maxParticles * 3);
-    this.scaleRotAlpha = new Float32Array(maxParticles * 4); // scale, rot, opacity, tile
-    this.lifeData = new Float32Array(maxParticles * 4); // ageNorm, brakeScatter, densityBias, curlSeed
+    this.scaleRotAlpha = new Float32Array(maxParticles * 4);
+    this.lifeData = new Float32Array(maxParticles * 4);
 
     this.posAttr = new THREE.InstancedBufferAttribute(this.posData, 3);
     this.posAttr.setUsage(THREE.DynamicDrawUsage);
@@ -209,7 +241,6 @@ export class DriftSmokeSystem {
           float ridge = tex.b;
           float envelope = tex.a;
 
-          // Progressive wispy dissolution so smoke breaks into curly tendrils instead of foggy blobs
           float dissolve = mix(0.14, 0.72, pow(vAgeNorm, 0.92));
           float field = mix(macro, wisps, 0.42 + 0.42 * vAgeNorm);
           float wispAlpha = smoothstep(dissolve, dissolve + 0.38, field) * envelope;
@@ -263,26 +294,34 @@ export class DriftSmokeSystem {
         phase: Math.random() * Math.PI * 2,
       });
     }
-
-    this.activeCount = 0;
-    this.overwriteCursor = 0;
-    this._emitAccum = 0;
-    this._time = 0;
-    this._tmpWorld = new THREE.Vector3();
   }
 
-  setSunDirection(dir) {
-    this.material.uniforms.uSunDir.value.copy(dir).normalize();
+  setSunDirection(dir: THREE.Vector3): void {
+    (this.material.uniforms.uSunDir.value as THREE.Vector3).copy(dir).normalize();
   }
 
-  clear() {
+  clear(): void {
     this.activeCount = 0;
     this.overwriteCursor = 0;
     this.geometry.instanceCount = 0;
   }
 
-  _spawnPuff(px, py, pz, vx, vy, vz, life, startScale, endScale, peakOpacity, brakeScatter, densityBias, curlAmp) {
-    let p;
+  private _spawnPuff(
+    px: number,
+    py: number,
+    pz: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    startScale: number,
+    endScale: number,
+    peakOpacity: number,
+    brakeScatter: number,
+    densityBias: number,
+    curlAmp: number
+  ): void {
+    let p: SmokeParticle;
     if (this.activeCount < this.maxParticles) {
       p = this.pool[this.activeCount++];
     } else {
@@ -307,7 +346,7 @@ export class DriftSmokeSystem {
     p.phase = Math.random() * Math.PI * 2;
   }
 
-  emitFromRearTires(carRig, telemetry) {
+  emitFromRearTires(carRig: CarRig, telemetry: CarTelemetry | null): void {
     const intensity = telemetry?.smoke ?? 0;
     if (intensity <= 0.08) return;
 
@@ -321,7 +360,8 @@ export class DriftSmokeSystem {
     const leftX = Math.cos(heading);
     const leftZ = -Math.sin(heading);
 
-    for (const corner of ["RL", "RR"]) {
+    const rearCorners: WheelCorner[] = ["RL", "RR"];
+    for (const corner of rearCorners) {
       const w = carRig.wheels[corner];
       if (!w) continue;
       const sideSign = corner === "RL" ? 1 : -1;
@@ -330,7 +370,6 @@ export class DriftSmokeSystem {
       w.steerPivot.localToWorld(this._tmpWorld);
       const baseY = Math.max(0.14, this._tmpWorld.y);
 
-      // Tight wheel-arch burnout jet trailing neatly behind rear wheel
       const jetBack = 2.4 + intensity * 3.8;
       const wheelKickOut = sideSign * (0.35 + Math.random() * 0.65);
       this._spawnPuff(
@@ -349,7 +388,6 @@ export class DriftSmokeSystem {
         0.55
       );
 
-      // Secondary curling slipstream wisp (compact scale keeps cars & ground text cleanly visible)
       if (intensity > 0.32) {
         this._spawnPuff(
           this._tmpWorld.x + (Math.random() - 0.5) * 0.22,
@@ -370,7 +408,7 @@ export class DriftSmokeSystem {
     }
   }
 
-  update(dt, activeCars) {
+  update(dt: number, activeCars: Array<[CarRig, CarTelemetry | null]>): void {
     if (dt <= 0) return;
     this._time += dt;
 
@@ -405,7 +443,6 @@ export class DriftSmokeSystem {
       const p = this.pool[i];
       p.age += dt;
       if (p.age >= p.life) {
-        // O(1) swap-remove keeps active particles densely packed in [0..activeCount-1]
         const last = --this.activeCount;
         this.pool[i] = this.pool[last];
         this.pool[last] = p;

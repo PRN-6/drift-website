@@ -1,10 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { CarRig, CarTelemetry, RigSetupOptions, WheelCorner, WheelCornerRig } from "../types/arena.ts";
 
-/**
- * Find object by exact name or sanitized fallback (handles GLTFLoader colon sanitization).
- */
-function findNode(root, targetName) {
+function findNode(root: THREE.Object3D, targetName: string): THREE.Object3D | undefined {
   let found = root.getObjectByName(targetName);
   if (found) return found;
   const normalized = targetName.replace(/[:.\s_]/g, "").toLowerCase();
@@ -24,80 +22,80 @@ const TEXTURE_SLOTS = [
   "emissiveMap",
   "aoMap",
   "alphaMap",
-];
+] as const;
 
-function applyTextureAnisotropy(mat, maxAnisotropy) {
+function applyTextureAnisotropy(mat: THREE.Material | null | undefined, maxAnisotropy: number): void {
   if (!mat) return;
   const targetAniso = Math.max(1, Math.min(maxAnisotropy, 4));
+  const record = mat as unknown as Record<string, THREE.Texture | null | undefined>;
   for (const slot of TEXTURE_SLOTS) {
-    const tex = mat[slot];
+    const tex = record[slot];
     if (tex && tex.isTexture && tex.anisotropy !== targetAniso) {
       tex.anisotropy = targetAniso;
     }
   }
 }
 
-function cloneMaterialAs(MaterialCtor, mat, overrides) {
-  if (!mat || !mat.isMeshStandardMaterial) return mat;
-  if (mat.constructor === MaterialCtor) {
-    Object.assign(mat, overrides);
-    mat.needsUpdate = true;
-    return mat;
+function cloneMaterialAs<T extends THREE.MeshStandardMaterial>(
+  MaterialCtor: new (params?: THREE.MeshPhysicalMaterialParameters) => T,
+  mat: THREE.Material,
+  overrides: Record<string, unknown>
+): T | THREE.Material {
+  const std = mat as THREE.MeshStandardMaterial;
+  if (!std || !std.isMeshStandardMaterial) return mat;
+  if (std.constructor === MaterialCtor) {
+    Object.assign(std, overrides);
+    std.needsUpdate = true;
+    return std;
   }
   const copy = new MaterialCtor({
-    name: mat.name,
-    color: mat.color.clone(),
-    map: mat.map,
-    normalMap: mat.normalMap,
-    normalScale: mat.normalScale ? mat.normalScale.clone() : new THREE.Vector2(1, 1),
-    roughnessMap: mat.roughnessMap,
-    metalnessMap: mat.metalnessMap,
-    aoMap: mat.aoMap,
-    aoMapIntensity: mat.aoMapIntensity ?? 1.0,
-    emissive: mat.emissive ? mat.emissive.clone() : new THREE.Color(0x000000),
-    emissiveMap: mat.emissiveMap,
-    emissiveIntensity: mat.emissiveIntensity ?? 1.0,
-    roughness: mat.roughness,
-    metalness: mat.metalness,
-    transparent: mat.transparent,
-    opacity: mat.opacity,
-    alphaMap: mat.alphaMap,
-    alphaTest: mat.alphaTest,
-    depthWrite: mat.depthWrite,
-    side: mat.side,
+    name: std.name,
+    color: std.color.clone(),
+    map: std.map,
+    normalMap: std.normalMap,
+    normalScale: std.normalScale ? std.normalScale.clone() : new THREE.Vector2(1, 1),
+    roughnessMap: std.roughnessMap,
+    metalnessMap: std.metalnessMap,
+    aoMap: std.aoMap,
+    aoMapIntensity: std.aoMapIntensity ?? 1.0,
+    emissive: std.emissive ? std.emissive.clone() : new THREE.Color(0x000000),
+    emissiveMap: std.emissiveMap,
+    emissiveIntensity: std.emissiveIntensity ?? 1.0,
+    roughness: std.roughness,
+    metalness: std.metalness,
+    transparent: std.transparent,
+    opacity: std.opacity,
+    alphaMap: std.alphaMap,
+    alphaTest: std.alphaTest,
+    depthWrite: std.depthWrite,
+    side: std.side,
   });
   Object.assign(copy, overrides);
   copy.needsUpdate = true;
   return copy;
 }
 
-/**
- * Convert heavy GLB MeshPhysicalMaterial instances down to lean MeshStandardMaterial.
- */
-function tuneStandard(mat, overrides) {
-  return cloneMaterialAs(THREE.MeshStandardMaterial, mat, overrides);
+function tuneStandard(mat: THREE.Material, overrides: Record<string, unknown>): THREE.Material {
+  return cloneMaterialAs(
+    THREE.MeshStandardMaterial as unknown as new (p?: THREE.MeshPhysicalMaterialParameters) => THREE.MeshStandardMaterial,
+    mat,
+    overrides
+  );
 }
 
-/**
- * Upgrade a MeshStandardMaterial to MeshPhysicalMaterial with clearcoat while keeping maps.
- */
-function upgradeToPhysical(mat, overrides) {
+function upgradeToPhysical(mat: THREE.Material, overrides: Record<string, unknown>): THREE.Material {
   const phys = cloneMaterialAs(THREE.MeshPhysicalMaterial, mat, overrides);
   if (phys) phys.userData._keepPhysical = true;
   return phys;
 }
 
-/**
- * Create a realistic multi-zone underbody ambient occlusion & tire-contact shadow catcher.
- */
-function createContactShadowMesh(carSize) {
+function createContactShadowMesh(carSize: THREE.Vector3): THREE.Mesh {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 512;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, 256, 512);
 
-  // Soft wide ambient bounce penumbra beneath entire silhouette
   ctx.save();
   ctx.translate(128, 256);
   ctx.scale(1.0, 2.05);
@@ -110,7 +108,6 @@ function createContactShadowMesh(carSize) {
   ctx.fillRect(-130, -130, 260, 260);
   ctx.restore();
 
-  // Deeper core chassis shadow directly under side skirts & bumpers
   ctx.save();
   ctx.translate(128, 256);
   ctx.scale(0.84, 1.92);
@@ -122,8 +119,7 @@ function createContactShadowMesh(carSize) {
   ctx.fillRect(-110, -110, 220, 220);
   ctx.restore();
 
-  // Four extra-dark grounded tire contact patch wells
-  const tirePatches = [
+  const tirePatches: Array<[number, number]> = [
     [68, 134],
     [188, 134],
     [68, 378],
@@ -165,46 +161,53 @@ function createContactShadowMesh(carSize) {
   return mesh;
 }
 
-function shouldMeshCastShadow(matNames) {
+function shouldMeshCastShadow(matNames: string): boolean {
   return !/interior|int_color|engine|mat0|mm_sw|caliper|calliper|rotor|badge|grille|window|glass|light|emiss|red_galass|material_23|chassis/i.test(
     matNames
   );
 }
 
-function shouldMeshReceiveShadow(matNames) {
-  return /painta|coloured_material|mm_ext1|carbon|chassis/i.test(matNames) &&
-    !/interior|engine|window|glass|light/i.test(matNames);
+function shouldMeshReceiveShadow(matNames: string): boolean {
+  return (
+    /painta|coloured_material|mm_ext1|carbon|chassis/i.test(matNames) &&
+    !/interior|engine|window|glass|light/i.test(matNames)
+  );
 }
 
-function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
-  const matCache = new Map();
-  const brakeMaterials = [];
+function enhanceCarMaterials(
+  root: THREE.Object3D,
+  materialMode: RigSetupOptions["materialMode"],
+  maxAnisotropy: number
+): THREE.MeshStandardMaterial[] {
+  const matCache = new Map<string, THREE.Material>();
+  const brakeMaterials: THREE.MeshStandardMaterial[] = [];
   const targetAniso = materialMode === "showroom" ? Math.max(1, Math.min(maxAnisotropy, 8)) : maxAnisotropy;
 
   root.traverse((obj) => {
-    if (!obj.isMesh) return;
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
 
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const joinedNames = mats.map((m) => m?.name || "").join(" ");
-    if (/enginea|engine_geo|geo_rim_blur/i.test(`${obj.name} ${joinedNames}`)) {
-      // Hide occluded closed-hood engine bay meshes & static motion-blur rims
-      obj.visible = false;
+    if (/enginea|engine_geo|geo_rim_blur/i.test(`${mesh.name} ${joinedNames}`)) {
+      mesh.visible = false;
       return;
     }
-    obj.castShadow = shouldMeshCastShadow(joinedNames);
-    obj.receiveShadow = materialMode === "showroom" ? false : shouldMeshReceiveShadow(joinedNames);
+    mesh.castShadow = shouldMeshCastShadow(joinedNames);
+    mesh.receiveShadow = materialMode === "showroom" ? false : shouldMeshReceiveShadow(joinedNames);
 
     const upgraded = mats.map((m) => {
       if (!m) return m;
-      if (matCache.has(m.uuid)) return matCache.get(m.uuid);
+      const cached = matCache.get(m.uuid);
+      if (cached) return cached;
 
       applyTextureAnisotropy(m, targetAniso);
       const name = (m.name || "").toLowerCase();
-      let result = m;
+      const stdM = m as THREE.MeshStandardMaterial;
+      let result: THREE.Material = m;
 
       if (materialMode === "lbworks") {
         if (name.includes("painta") || name.includes("coloured_material")) {
-          // Deep metallic clearcoat pearl automotive lacquer (without expensive iridescence branch)
           result = upgradeToPhysical(m, {
             clearcoat: 1.0,
             clearcoatRoughness: 0.025,
@@ -251,8 +254,8 @@ function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
           result = tuneStandard(m, {
             roughness: 0.66,
             metalness: 0.14,
-            emissive: m.emissiveMap ? m.emissive.clone() : new THREE.Color(0x000000),
-            emissiveIntensity: m.emissiveMap ? 0.45 : 0.0,
+            emissive: stdM.emissiveMap ? stdM.emissive.clone() : new THREE.Color(0x000000),
+            emissiveIntensity: stdM.emissiveMap ? 0.45 : 0.0,
             envMapIntensity: 0.85,
           });
         } else if (name.includes("red_galass")) {
@@ -267,7 +270,7 @@ function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
           });
           result.userData.baseEmissive = 2.2;
           result.userData.brakeEmissive = 8.4;
-          brakeMaterials.push(result);
+          brakeMaterials.push(result as THREE.MeshStandardMaterial);
         } else if (name.includes("lightc")) {
           result = tuneStandard(m, {
             emissive: new THREE.Color(0xfff7ea),
@@ -319,13 +322,13 @@ function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
           result = tuneStandard(m, { roughness: 0.84, metalness: 0.02, envMapIntensity: 0.45 });
         } else if (isRearLight) {
           result = tuneStandard(m, {
-            emissive: m.emissive && m.emissive.r > 0.1 ? m.emissive.clone() : new THREE.Color(0xff180c),
+            emissive: stdM.emissive && stdM.emissive.r > 0.1 ? stdM.emissive.clone() : new THREE.Color(0xff180c),
             emissiveIntensity: 2.0,
             roughness: 0.1,
           });
           result.userData.baseEmissive = 2.0;
           result.userData.brakeEmissive = 8.0;
-          brakeMaterials.push(result);
+          brakeMaterials.push(result as THREE.MeshStandardMaterial);
         } else if (isWindow) {
           result = upgradeToPhysical(m, {
             clearcoat: 1.0,
@@ -335,7 +338,7 @@ function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
             ior: 1.52,
             reflectivity: 1.0,
             envMapIntensity: 2.25,
-            ...(m.map ? {} : { color: new THREE.Color(0x0b1018), transparent: true, opacity: 0.62 }),
+            ...(stdM.map ? {} : { color: new THREE.Color(0x0b1018), transparent: true, opacity: 0.62 }),
           });
         } else if (isLightGlass) {
           result = upgradeToPhysical(m, {
@@ -353,18 +356,21 @@ function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
             clearcoatRoughness: 0.03,
             ior: 1.52,
             specularIntensity: 1.0,
-            roughness: Math.min(m.roughness ?? 0.16, 0.18),
-            metalness: Math.max(m.metalness ?? 0.28, 0.25),
+            roughness: Math.min(stdM.roughness ?? 0.16, 0.18),
+            metalness: Math.max(stdM.metalness ?? 0.28, 0.25),
             envMapIntensity: 1.80,
           });
         } else {
           const isBrightUntextured =
-            !m.map && m.color && m.color.r > 0.68 && m.color.g > 0.68 && m.color.b > 0.68;
+            !stdM.map && stdM.color && stdM.color.r > 0.68 && stdM.color.g > 0.68 && stdM.color.b > 0.68;
           result = tuneStandard(
             m,
             isBrightUntextured
-              ? { roughness: Math.max(m.roughness ?? 0.34, 0.34), envMapIntensity: 0.72 }
-              : { roughness: Math.min(m.roughness ?? 0.35, 0.40), envMapIntensity: Math.max(m.envMapIntensity ?? 1.0, 1.35) }
+              ? { roughness: Math.max(stdM.roughness ?? 0.34, 0.34), envMapIntensity: 0.72 }
+              : {
+                  roughness: Math.min(stdM.roughness ?? 0.35, 0.40),
+                  envMapIntensity: Math.max(stdM.envMapIntensity ?? 1.0, 1.35),
+                }
           );
         }
       } else {
@@ -379,30 +385,13 @@ function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
             envMapIntensity: 1.85,
           });
         } else if (name.includes("mm_tyre")) {
-          // Crucial realism fix: GLB exported tires metallic; convert to matte racing rubber without costly sheen BRDF
-          result = tuneStandard(m, {
-            roughness: 0.82,
-            metalness: 0.02,
-            envMapIntensity: 0.45,
-          });
+          result = tuneStandard(m, { roughness: 0.82, metalness: 0.02, envMapIntensity: 0.45 });
         } else if (name.includes("mm_wheel")) {
-          result = tuneStandard(m, {
-            metalness: 0.9,
-            roughness: 0.16,
-            envMapIntensity: 1.75,
-          });
+          result = tuneStandard(m, { metalness: 0.9, roughness: 0.16, envMapIntensity: 1.75 });
         } else if (name.includes("mm_rotor")) {
-          result = tuneStandard(m, {
-            metalness: 0.94,
-            roughness: 0.22,
-            envMapIntensity: 1.65,
-          });
+          result = tuneStandard(m, { metalness: 0.94, roughness: 0.22, envMapIntensity: 1.65 });
         } else if (name.includes("mm_misc_012")) {
-          result = tuneStandard(m, {
-            metalness: 0.8,
-            roughness: 0.2,
-            envMapIntensity: 1.55,
-          });
+          result = tuneStandard(m, { metalness: 0.8, roughness: 0.2, envMapIntensity: 1.55 });
         } else if (name.includes("carbon")) {
           result = tuneStandard(m, {
             roughness: 0.22,
@@ -428,7 +417,7 @@ function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
           });
           result.userData.baseEmissive = 2.4;
           result.userData.brakeEmissive = 8.8;
-          brakeMaterials.push(result);
+          brakeMaterials.push(result as THREE.MeshStandardMaterial);
         } else if (name.includes("light_glass1")) {
           result = tuneStandard(m, {
             color: new THREE.Color(0x9e0508),
@@ -439,7 +428,7 @@ function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
           });
           result.userData.baseEmissive = 2.0;
           result.userData.brakeEmissive = 8.2;
-          brakeMaterials.push(result);
+          brakeMaterials.push(result as THREE.MeshStandardMaterial);
         } else if (name.includes("mm_windows1")) {
           result = upgradeToPhysical(m, {
             color: new THREE.Color(0x090d14),
@@ -467,42 +456,39 @@ function enhanceCarMaterials(root, materialMode, maxAnisotropy) {
             envMapIntensity: 2.1,
           });
         } else if (name.includes("mm_badges1")) {
-          result = tuneStandard(m, {
-            metalness: 0.92,
-            roughness: 0.14,
-            envMapIntensity: 1.8,
-          });
+          result = tuneStandard(m, { metalness: 0.92, roughness: 0.14, envMapIntensity: 1.8 });
         }
       }
 
-      if (result && !result.userData?._keepPhysical && result.isMeshPhysicalMaterial) {
+      if (result && !result.userData?._keepPhysical && (result as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) {
         result = tuneStandard(result, {});
       }
-      if (result && result.isMeshStandardMaterial) {
+      if (result && (result as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+        const resStd = result as THREE.MeshStandardMaterial;
         if (/interior|int_color|caliper|calliper|rotor|chassis|mm_mat0/i.test(name)) {
-          result.side = THREE.FrontSide;
+          resStd.side = THREE.FrontSide;
         }
-        if (!result.envMapIntensity) result.envMapIntensity = 1.2;
-        applyTextureAnisotropy(result, targetAniso);
+        if (!resStd.envMapIntensity) resStd.envMapIntensity = 1.2;
+        applyTextureAnisotropy(resStd, targetAniso);
       }
       matCache.set(m.uuid, result);
       return result;
     });
 
-    obj.material = Array.isArray(obj.material) ? upgraded : upgraded[0];
+    mesh.material = Array.isArray(mesh.material) ? upgraded : upgraded[0];
   });
 
   return brakeMaterials;
 }
 
-/**
- * Baked soft floor tailglow decal (zero dynamic Three.js lights in scene PBR loops).
- */
-function addCarLights(bodyPivot) {
+function addCarLights(bodyPivot: THREE.Group): {
+  lightObjects: THREE.Object3D[];
+  tailGlowMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+} {
   const glowCanvas = document.createElement("canvas");
   glowCanvas.width = 64;
   glowCanvas.height = 64;
-  const ctx = glowCanvas.getContext("2d");
+  const ctx = glowCanvas.getContext("2d")!;
   const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
   g.addColorStop(0.0, "rgba(255, 42, 22, 0.55)");
   g.addColorStop(0.45, "rgba(255, 24, 14, 0.22)");
@@ -529,36 +515,43 @@ function addCarLights(bodyPivot) {
   return { lightObjects: [tailGlowMesh], tailGlowMesh };
 }
 
-/**
- * Merge static body meshes sharing identical upgraded materials & shadow flags so GPU draw calls drop ~3-4x.
- */
-function mergeStaticBodyMeshes(bodyPivot, gltfScene) {
+function mergeStaticBodyMeshes(bodyPivot: THREE.Group, gltfScene: THREE.Object3D): void {
   bodyPivot.updateMatrixWorld(true);
   const invBodyWorld = bodyPivot.matrixWorld.clone().invert();
-  const buckets = new Map();
-  const sourceMeshes = [];
+  const buckets = new Map<
+    string,
+    {
+      mat: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      geoms: THREE.BufferGeometry[];
+    }
+  >();
+  const sourceMeshes: THREE.Mesh[] = [];
 
   gltfScene.traverse((obj) => {
-    if (!obj.visible || !obj.isMesh || !obj.geometry || Array.isArray(obj.material) || !obj.material) return;
-    if (obj.isSkinnedMesh) return;
-    const mat = obj.material;
-    const attrSig = Object.keys(obj.geometry.attributes).sort().join(",");
-    const idxSig = obj.geometry.index ? 1 : 0;
-    const key = `${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${obj.renderOrder}|${attrSig}|${idxSig}`;
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.visible || !mesh.isMesh || !mesh.geometry || Array.isArray(mesh.material) || !mesh.material) return;
+    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
+    const mat = mesh.material;
+    const attrSig = Object.keys(mesh.geometry.attributes).sort().join(",");
+    const idxSig = mesh.geometry.index ? 1 : 0;
+    const key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}|${attrSig}|${idxSig}`;
     if (!buckets.has(key)) {
       buckets.set(key, {
         mat,
-        castShadow: obj.castShadow,
-        receiveShadow: obj.receiveShadow,
-        renderOrder: obj.renderOrder,
+        castShadow: mesh.castShadow,
+        receiveShadow: mesh.receiveShadow,
+        renderOrder: mesh.renderOrder,
         geoms: [],
       });
     }
-    const relMatrix = invBodyWorld.clone().multiply(obj.matrixWorld);
-    const cloned = obj.geometry.clone();
+    const relMatrix = invBodyWorld.clone().multiply(mesh.matrixWorld);
+    const cloned = mesh.geometry.clone();
     cloned.applyMatrix4(relMatrix);
-    buckets.get(key).geoms.push(cloned);
-    sourceMeshes.push(obj);
+    buckets.get(key)!.geoms.push(cloned);
+    sourceMeshes.push(mesh);
   });
 
   if (sourceMeshes.length === 0) return;
@@ -566,8 +559,7 @@ function mergeStaticBodyMeshes(bodyPivot, gltfScene) {
   const mergedGroup = new THREE.Group();
   mergedGroup.name = `${gltfScene.name || "Body"}_MergedStatic`;
   for (const b of buckets.values()) {
-    const mergedGeo =
-      b.geoms.length === 1 ? b.geoms[0] : mergeGeometries(b.geoms, false);
+    const mergedGeo = b.geoms.length === 1 ? b.geoms[0] : mergeGeometries(b.geoms, false);
     if (mergedGeo) {
       const mesh = new THREE.Mesh(mergedGeo, b.mat);
       mesh.castShadow = b.castShadow;
@@ -595,7 +587,11 @@ function mergeStaticBodyMeshes(bodyPivot, gltfScene) {
   bodyPivot.add(mergedGroup);
 }
 
-function splitMeshByQuadrant(mesh, carRoot, invRoot) {
+function splitMeshByQuadrant(
+  mesh: THREE.Mesh,
+  carRoot: THREE.Group,
+  invRoot: THREE.Matrix4
+): Partial<Record<WheelCorner, THREE.Mesh>> | null {
   const srcGeo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
   const posAttr = srcGeo.attributes.position;
   if (!posAttr) return null;
@@ -605,7 +601,7 @@ function splitMeshByQuadrant(mesh, carRoot, invRoot) {
   const toRoot = invRoot.clone().multiply(mesh.matrixWorld);
   const normalMat = new THREE.Matrix3().getNormalMatrix(toRoot);
 
-  const buckets = {
+  const buckets: Record<WheelCorner, { pos: number[]; norm: number[]; uv: number[] }> = {
     FL: { pos: [], norm: [], uv: [] },
     FR: { pos: [], norm: [], uv: [] },
     RL: { pos: [], norm: [], uv: [] },
@@ -622,7 +618,7 @@ function splitMeshByQuadrant(mesh, carRoot, invRoot) {
     v2.fromBufferAttribute(posAttr, i + 2).applyMatrix4(toRoot);
     const cx = (v0.x + v1.x + v2.x) / 3;
     const cz = (v0.z + v1.z + v2.z) / 3;
-    const corner = (cz >= 0 ? "F" : "R") + (cx >= 0 ? "L" : "R");
+    const corner = `${cz >= 0 ? "F" : "R"}${cx >= 0 ? "L" : "R"}` as WheelCorner;
     const b = buckets[corner];
     b.pos.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z);
 
@@ -641,55 +637,69 @@ function splitMeshByQuadrant(mesh, carRoot, invRoot) {
 
   if (srcGeo !== mesh.geometry) srcGeo.dispose();
 
-  const out = {};
-  for (const [corner, b] of Object.entries(buckets)) {
-    if (b.pos.length === 0) continue;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(b.pos, 3));
-    if (b.norm.length > 0) geo.setAttribute("normal", new THREE.Float32BufferAttribute(b.norm, 3));
-    else geo.computeVertexNormals();
-    if (b.uv.length > 0) geo.setAttribute("uv", new THREE.Float32BufferAttribute(b.uv, 2));
+  const out: Partial<Record<WheelCorner, THREE.Mesh>> = {};
+  (Object.entries(buckets) as Array<[WheelCorner, { pos: number[]; norm: number[]; uv: number[] }]>).forEach(
+    ([corner, b]) => {
+      if (b.pos.length === 0) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(b.pos, 3));
+      if (b.norm.length > 0) geo.setAttribute("normal", new THREE.Float32BufferAttribute(b.norm, 3));
+      else geo.computeVertexNormals();
+      if (b.uv.length > 0) geo.setAttribute("uv", new THREE.Float32BufferAttribute(b.uv, 2));
 
-    const cornerMesh = new THREE.Mesh(geo, mesh.material);
-    cornerMesh.name = `${mesh.name || "Wheel"}_${corner}`;
-    cornerMesh.castShadow = mesh.castShadow;
-    cornerMesh.receiveShadow = mesh.receiveShadow;
-    carRoot.add(cornerMesh);
-    out[corner] = cornerMesh;
-  }
+      const cornerMesh = new THREE.Mesh(geo, mesh.material);
+      cornerMesh.name = `${mesh.name || "Wheel"}_${corner}`;
+      cornerMesh.castShadow = mesh.castShadow;
+      cornerMesh.receiveShadow = mesh.receiveShadow;
+      carRoot.add(cornerMesh);
+      out[corner] = cornerMesh;
+    }
+  );
 
   if (mesh.parent) mesh.parent.remove(mesh);
   mesh.geometry.dispose();
   return out;
 }
 
-function collectAutoWheelSpecs(carRoot, modelScene) {
-  const cornerMap = {
+interface CornerSpec {
+  spinNames?: string[];
+  caliperNames?: string[];
+  spinObjs?: THREE.Object3D[];
+  caliperObjs?: THREE.Object3D[];
+  steerable: boolean;
+}
+
+function collectAutoWheelSpecs(
+  carRoot: THREE.Group,
+  modelScene: THREE.Object3D
+): Record<WheelCorner, CornerSpec> {
+  const cornerMap: Record<WheelCorner, CornerSpec> = {
     FL: { spinObjs: [], caliperObjs: [], steerable: true },
     FR: { spinObjs: [], caliperObjs: [], steerable: true },
     RL: { spinObjs: [], caliperObjs: [], steerable: false },
     RR: { spinObjs: [], caliperObjs: [], steerable: false },
   };
   const invRoot = carRoot.matrixWorld.clone().invert();
-  const candidates = [];
+  const candidates: Array<{ obj: THREE.Mesh; isCaliper: boolean }> = [];
 
   modelScene.traverse((obj) => {
-    if (!obj.visible || !obj.isMesh || !obj.geometry) return;
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.visible || !mesh.isMesh || !mesh.geometry) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const matNames = mats.map((m) => m?.name || "").join(" ");
-    const tag = `${obj.name || ""} ${matNames}`;
+    const tag = `${mesh.name || ""} ${matNames}`;
     if (/steering|interior|int_|dash|mirror|window|glass|banner|chassis/i.test(tag)) return;
 
-    const isCaliper = /caliper|mat_tire_brake|^discs\./i.test(matNames) || /caliper|sm_brake/i.test(obj.name || "");
+    const isCaliper = /caliper|mat_tire_brake|^discs\./i.test(matNames) || /caliper|sm_brake/i.test(mesh.name || "");
     const isSpin =
       !isCaliper &&
       (/tyre|tire|rim|wheel_hub|sidewall|alpina_gt3|mat_tire_hub|mat_tire_disk|ext_disc|brake_disk|^disc\./i.test(
         matNames
       ) ||
-        /_tire|geo_tire|geo_rim(?!_blur)|geo_disc|sm_disk|sm_hub/i.test(obj.name || ""));
+        /_tire|geo_tire|geo_rim(?!_blur)|geo_disc|sm_disk|sm_hub/i.test(mesh.name || ""));
 
     if (isCaliper || isSpin) {
-      candidates.push({ obj, isCaliper });
+      candidates.push({ obj: mesh, isCaliper });
     }
   });
 
@@ -698,19 +708,19 @@ function collectAutoWheelSpecs(carRoot, modelScene) {
 
   for (const { obj, isCaliper } of candidates) {
     obj.geometry.computeBoundingBox();
-    tmpBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld).applyMatrix4(invRoot);
+    tmpBox.copy(obj.geometry.boundingBox!).applyMatrix4(obj.matrixWorld).applyMatrix4(invRoot);
     const crossesX = tmpBox.min.x < -0.05 && tmpBox.max.x > 0.05;
     const crossesZ = tmpBox.min.z < -0.05 && tmpBox.max.z > 0.05;
 
     if (!crossesX && !crossesZ) {
       tmpBox.getCenter(tmpCenter);
-      const corner = (tmpCenter.z >= 0 ? "F" : "R") + (tmpCenter.x >= 0 ? "L" : "R");
-      (isCaliper ? cornerMap[corner].caliperObjs : cornerMap[corner].spinObjs).push(obj);
+      const corner = `${tmpCenter.z >= 0 ? "F" : "R"}${tmpCenter.x >= 0 ? "L" : "R"}` as WheelCorner;
+      (isCaliper ? cornerMap[corner].caliperObjs! : cornerMap[corner].spinObjs!).push(obj);
     } else {
       const split = splitMeshByQuadrant(obj, carRoot, invRoot);
       if (split) {
-        for (const [corner, cornerMesh] of Object.entries(split)) {
-          (isCaliper ? cornerMap[corner].caliperObjs : cornerMap[corner].spinObjs).push(cornerMesh);
+        for (const [corner, cornerMesh] of Object.entries(split) as Array<[WheelCorner, THREE.Mesh]>) {
+          (isCaliper ? cornerMap[corner].caliperObjs! : cornerMap[corner].spinObjs!).push(cornerMesh);
         }
       }
     }
@@ -719,12 +729,16 @@ function collectAutoWheelSpecs(carRoot, modelScene) {
   return cornerMap;
 }
 
-function buildWheelRig(carRoot, modelScene, rigMode) {
+function buildWheelRig(
+  carRoot: THREE.Group,
+  modelScene: THREE.Object3D,
+  rigMode: RigSetupOptions["rigMode"]
+): Partial<Record<WheelCorner, WheelCornerRig>> {
   carRoot.updateMatrixWorld(true);
   const invRoot = carRoot.matrixWorld.clone().invert();
-  const wheels = {};
+  const wheels: Partial<Record<WheelCorner, WheelCornerRig>> = {};
 
-  const specs =
+  const specs: Record<WheelCorner, CornerSpec> =
     rigMode === "lbworks"
       ? {
           FL: { spinNames: ["3DWheel Front L"], caliperNames: ["Calliper Front L"], steerable: true },
@@ -734,10 +748,10 @@ function buildWheelRig(carRoot, modelScene, rigMode) {
         }
       : rigMode === "gt1"
       ? (() => {
-          const mapCorner = (grpName, steerable) => {
+          const mapCorner = (grpName: string, steerable: boolean): CornerSpec => {
             const grp = findNode(modelScene, grpName);
-            const spinObjs = [];
-            const caliperObjs = [];
+            const spinObjs: THREE.Object3D[] = [];
+            const caliperObjs: THREE.Object3D[] = [];
             if (grp) {
               for (const ch of grp.children) {
                 if ((ch.name || "").toLowerCase().includes("caliper")) {
@@ -762,24 +776,24 @@ function buildWheelRig(carRoot, modelScene, rigMode) {
   const tmpBox = new THREE.Box3();
   const vTmp = new THREE.Vector3();
 
-  for (const [corner, spec] of Object.entries(specs)) {
+  for (const [corner, spec] of Object.entries(specs) as Array<[WheelCorner, CornerSpec]>) {
     const spinTargets = spec.spinObjs
       ? spec.spinObjs
-      : spec.spinNames.map((n) => findNode(modelScene, n)).filter(Boolean);
+      : (spec.spinNames || []).map((n) => findNode(modelScene, n)).filter((x): x is THREE.Object3D => Boolean(x));
     const caliperTargets = spec.caliperObjs
       ? spec.caliperObjs
-      : spec.caliperNames.map((n) => findNode(modelScene, n)).filter(Boolean);
+      : (spec.caliperNames || []).map((n) => findNode(modelScene, n)).filter((x): x is THREE.Object3D => Boolean(x));
 
     if (spinTargets.length === 0) continue;
 
-    // Measure exact wheel center & radius in carRoot local space
     box.makeEmpty();
     for (const st of spinTargets) {
       st.traverse((m) => {
-        if (m.isMesh && m.geometry) {
-          m.geometry.computeBoundingBox();
-          tmpBox.copy(m.geometry.boundingBox);
-          tmpBox.applyMatrix4(m.matrixWorld);
+        const mesh = m as THREE.Mesh;
+        if (mesh.isMesh && mesh.geometry) {
+          mesh.geometry.computeBoundingBox();
+          tmpBox.copy(mesh.geometry.boundingBox!);
+          tmpBox.applyMatrix4(mesh.matrixWorld);
           tmpBox.applyMatrix4(invRoot);
           box.union(tmpBox);
         }
@@ -802,7 +816,6 @@ function buildWheelRig(carRoot, modelScene, rigMode) {
       steerPivot.attach(cal);
     }
 
-    // Preserve axle orientation (camber / 180-flip) so SpinPivot spins with zero wobble
     const spinRef = spinTargets[0];
     const refWorldQuat = new THREE.Quaternion();
     spinRef.getWorldQuaternion(refWorldQuat);
@@ -820,9 +833,8 @@ function buildWheelRig(carRoot, modelScene, rigMode) {
     axleAlign.add(spinPivot);
     spinPivot.updateMatrixWorld(true);
 
-    // Check whether spinPivot local +X aligns with carRoot +X (left)
     vTmp.set(1, 0, 0).applyQuaternion(localAxleQuat);
-    const spinSign = vTmp.x >= 0 ? 1 : -1;
+    const spinSign: 1 | -1 = vTmp.x >= 0 ? 1 : -1;
 
     for (const st of spinTargets) {
       spinPivot.attach(st);
@@ -843,11 +855,14 @@ function buildWheelRig(carRoot, modelScene, rigMode) {
 
 /**
  * Normalize a loaded GLTF car into 1:1 meters flush on Y=0 with full steering/wheel rig.
- * Supports legacy signature setupCarRig(gltfScene, name, isLbWorks, maxAnisotropy) and
- * options object { unitScale, materialMode, rigMode, yPad }.
  */
-export function setupCarRig(gltfScene, name, optionsOrIsLbWorks = true, maxAnisotropy = 8) {
-  const opts =
+export function setupCarRig(
+  gltfScene: THREE.Object3D,
+  name: string,
+  optionsOrIsLbWorks: boolean | RigSetupOptions = true,
+  maxAnisotropy = 8
+): CarRig {
+  const opts: RigSetupOptions =
     typeof optionsOrIsLbWorks === "object" && optionsOrIsLbWorks !== null
       ? optionsOrIsLbWorks
       : {
@@ -896,139 +911,38 @@ export function setupCarRig(gltfScene, name, optionsOrIsLbWorks = true, maxAniso
     wheels,
     lights: lightObjects,
     tailGlow: tailGlowMesh,
-    setLightsEnabled(enabled) {
+    setLightsEnabled(enabled: boolean) {
       for (const l of lightObjects) {
         l.visible = enabled;
       }
     },
-    applyTelemetry(frameData, dt = 0.016) {
+    applyTelemetry(frameData: CarTelemetry, dt = 0.016) {
       carRoot.position.set(frameData.pos[0], frameData.pos[1], frameData.pos[2]);
       carRoot.quaternion.set(frameData.quat[0], frameData.quat[1], frameData.quat[2], frameData.quat[3]);
 
-      // Body suspension pitch (nose dive/squat around X) and roll (around Z)
       bodyPivot.rotation.set(-frameData.pitchRad, 0, -frameData.rollRad);
+      const aoMat = contactShadow.material as THREE.MeshBasicMaterial;
+      aoMat.opacity = frameData.airborne ? 0.0 : Math.max(0.0, 0.92 * (1.0 - frameData.pos[1] * 0.25));
 
       for (const w of Object.values(wheels)) {
+        if (!w) continue;
         if (w.steerable) {
           w.steerPivot.rotation.y = frameData.steerRad;
         }
         w.spinPivot.rotation.x = w.spinSign * (frameData.spinDist / w.radius);
       }
 
-      // Dynamic brake light flare & rear bounce glow (only update materials when visibly changing)
       const targetBrake = frameData.braking ? 1.0 : 0.0;
       brakeLerp += (targetBrake - brakeLerp) * Math.min(1, dt * 16.0);
       if (Math.abs(brakeLerp - lastBrakeState) > 0.01) {
         lastBrakeState = brakeLerp;
         for (const bm of brakeMaterials) {
-          const baseE = bm.userData.baseEmissive ?? 2.2;
-          const peakE = bm.userData.brakeEmissive ?? 8.5;
+          const baseE = (bm.userData.baseEmissive as number) ?? 2.2;
+          const peakE = (bm.userData.brakeEmissive as number) ?? 8.5;
           bm.emissiveIntensity = baseE + (peakE - baseE) * brakeLerp;
         }
         tailGlowMesh.material.opacity = 0.14 + 0.34 * brakeLerp;
       }
     },
   };
-}
-
-/**
- * Lightweight static showroom setup for parked extra cars (lean MeshStandardMaterial + merged static batches + AO pad).
- */
-export function setupParkedCar(gltfScene, name, maxAnisotropy = 8) {
-  const carRoot = new THREE.Group();
-  carRoot.name = `${name}_ParkedRoot`;
-
-  const bodyPivot = new THREE.Group();
-  bodyPivot.name = `${name}_ParkedBody`;
-  carRoot.add(bodyPivot);
-  bodyPivot.add(gltfScene);
-  carRoot.updateMatrixWorld(true);
-
-  const bbox = new THREE.Box3().setFromObject(gltfScene);
-  gltfScene.position.y -= bbox.min.y;
-  carRoot.updateMatrixWorld(true);
-
-  const size = new THREE.Vector3();
-  bbox.getSize(size);
-  carRoot.add(createContactShadowMesh(size));
-
-  const targetAniso = Math.max(1, Math.min(maxAnisotropy, 8));
-  const matCache = new Map();
-  gltfScene.traverse((obj) => {
-    if (!obj.isMesh) return;
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    const joinedNames = mats.map((m) => m?.name || "").join(" ");
-    obj.castShadow = shouldMeshCastShadow(joinedNames);
-    obj.receiveShadow = false;
-
-    const converted = mats.map((m) => {
-      if (!m) return m;
-      if (matCache.has(m.uuid)) return matCache.get(m.uuid);
-
-      const nameLow = (m.name || "").toLowerCase();
-      const isTire = /tyre|tire|rubber/.test(nameLow);
-      const isWindow = /window|windshield|mat_glass/.test(nameLow);
-      const isLightGlass = /glass|lamp/.test(nameLow) && !isWindow;
-      const isHeroPaint = /paint|carpaint|ext1|wc_team_body|redbull_paint|redbull_decal|r8c_parts/.test(nameLow);
-
-      let result;
-      if (isTire) {
-        result = tuneStandard(m, { roughness: 0.84, metalness: 0.02, envMapIntensity: 0.45 });
-      } else if (isWindow) {
-        result = upgradeToPhysical(m, {
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.015,
-          roughness: 0.02,
-          metalness: 0.08,
-          ior: 1.52,
-          reflectivity: 1.0,
-          envMapIntensity: 2.25,
-          ...(m.map ? {} : { color: new THREE.Color(0x0b1018), transparent: true, opacity: 0.62 }),
-        });
-      } else if (isLightGlass) {
-        result = upgradeToPhysical(m, {
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.02,
-          roughness: 0.03,
-          metalness: 0.06,
-          ior: 1.54,
-          reflectivity: 1.0,
-          envMapIntensity: 2.1,
-        });
-      } else if (isHeroPaint) {
-        result = upgradeToPhysical(m, {
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.03,
-          ior: 1.52,
-          specularIntensity: 1.0,
-          roughness: Math.min(m.roughness ?? 0.16, 0.18),
-          metalness: Math.max(m.metalness ?? 0.28, 0.25),
-          envMapIntensity: 1.80,
-        });
-      } else {
-        const isBrightUntextured =
-          !m.map && m.color && m.color.r > 0.68 && m.color.g > 0.68 && m.color.b > 0.68;
-        result = tuneStandard(
-          m,
-          isBrightUntextured
-            ? { roughness: Math.max(m.roughness ?? 0.34, 0.34), envMapIntensity: 0.72 }
-            : { roughness: Math.min(m.roughness ?? 0.35, 0.40), envMapIntensity: Math.max(m.envMapIntensity ?? 1.0, 1.35) }
-        );
-      }
-
-      if (result && result.isMeshStandardMaterial) {
-        for (const slot of TEXTURE_SLOTS) {
-          const tex = result[slot];
-          if (tex && tex.isTexture) tex.anisotropy = targetAniso;
-        }
-      }
-      matCache.set(m.uuid, result);
-      return result;
-    });
-
-    obj.material = Array.isArray(obj.material) ? converted : converted[0];
-  });
-
-  mergeStaticBodyMeshes(bodyPivot, gltfScene);
-  return { name, root: carRoot, size };
 }

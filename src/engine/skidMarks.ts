@@ -1,19 +1,39 @@
 import * as THREE from "three";
+import type { CarRig, WheelCorner } from "../types/arena.ts";
+
+interface SkidPrevPoint {
+  pos: THREE.Vector3;
+  alpha: number;
+  dist: number;
+}
 
 /**
  * Ring-buffer ribbon renderer for realistic multi-ribbed rubber tire skid marks on the studio floor.
  */
 export class SkidMarkSystem {
-  constructor(scene, maxSegments = 2800) {
+  readonly maxSegments: number;
+  readonly geometry: THREE.BufferGeometry;
+  readonly material: THREE.ShaderMaterial;
+  readonly mesh: THREE.Mesh;
+
+  private cursor = 0;
+  private count = 0;
+  private readonly posAttr: THREE.BufferAttribute;
+  private readonly alphaAttr: THREE.BufferAttribute;
+  private readonly uvAttr: THREE.BufferAttribute;
+  private readonly _lastPoints = new Map<string, SkidPrevPoint>();
+  private readonly _tmpWorld = new THREE.Vector3();
+  private readonly _tmpDir = new THREE.Vector3();
+  private readonly _tmpSide = new THREE.Vector3();
+
+  constructor(scene: THREE.Scene, maxSegments = 2800) {
     this.maxSegments = maxSegments;
-    this.cursor = 0;
-    this.count = 0;
 
     const vertCount = maxSegments * 4;
     const positions = new Float32Array(vertCount * 3);
     const alphas = new Float32Array(vertCount);
     const uvs = new Float32Array(vertCount * 2);
-    const indices = [];
+    const indices: number[] = [];
 
     for (let i = 0; i < maxSegments; i++) {
       const b = i * 4;
@@ -65,15 +85,12 @@ export class SkidMarkSystem {
         void main() {
           if (vAlpha <= 0.004) discard;
 
-          // Tire contact patch profile: slightly darker twin shoulder blocks + longitudinal tread grooves
           float across = abs(vUv.x * 2.0 - 1.0);
           float edgeFeather = 1.0 - smoothstep(0.68, 1.0, across);
 
-          // Four subtle longitudinal performance tire tread grooves
           float grooveWave = cos(across * 11.5);
           float treadPattern = 0.62 + 0.38 * smoothstep(-0.35, 0.45, grooveWave);
 
-          // Micro rubber grain breakup along length
           float grain = 0.88 + 0.24 * hash(floor(vec2(vUv.x * 22.0, vUv.y * 4.5)));
 
           float finalAlpha = vAlpha * edgeFeather * treadPattern * grain;
@@ -88,23 +105,26 @@ export class SkidMarkSystem {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 2;
     scene.add(this.mesh);
-
-    this._lastPoints = new Map();
-    this._tmpWorld = new THREE.Vector3();
-    this._tmpDir = new THREE.Vector3();
-    this._tmpSide = new THREE.Vector3();
   }
 
-  clear() {
+  clear(): void {
     this.cursor = 0;
     this.count = 0;
     this.geometry.setDrawRange(0, 0);
-    this.alphaAttr.array.fill(0);
+    (this.alphaAttr.array as Float32Array).fill(0);
     this.alphaAttr.needsUpdate = true;
     this._lastPoints.clear();
   }
 
-  _addQuad(p0, p1, alpha0, alpha1, distStart, distEnd, halfWidth = 0.16) {
+  private _addQuad(
+    p0: THREE.Vector3,
+    p1: THREE.Vector3,
+    alpha0: number,
+    alpha1: number,
+    distStart: number,
+    distEnd: number,
+    halfWidth = 0.16
+  ): void {
     this._tmpDir.subVectors(p1, p0);
     const len = this._tmpDir.length();
     if (len < 0.05 || len > 4.0) return;
@@ -114,9 +134,9 @@ export class SkidMarkSystem {
 
     const idx = this.cursor;
     const base = idx * 4;
-    const arr = this.posAttr.array;
-    const aArr = this.alphaAttr.array;
-    const uvArr = this.uvAttr.array;
+    const arr = this.posAttr.array as Float32Array;
+    const aArr = this.alphaAttr.array as Float32Array;
+    const uvArr = this.uvAttr.array as Float32Array;
 
     const y = 0.015;
     arr[base * 3 + 0] = p0.x - this._tmpSide.x;
@@ -154,12 +174,21 @@ export class SkidMarkSystem {
     this.uvAttr.needsUpdate = true;
   }
 
-  recordCar(carRig, intensity, braking = false) {
-    // Rear tires always mark heavily during drift/burnout; fronts scrub lightly under hard brake + steer
-    const corners = ["RL", "RR", "FL", "FR"];
+  recordCar(carRig: CarRig, intensity: number, braking = false, airborne = false): void {
+    const corners: WheelCorner[] = ["RL", "RR", "FL", "FR"];
+    if (airborne || carRig.root.position.y > 0.14) {
+      for (const corner of corners) {
+        this._lastPoints.delete(`${carRig.name}_${corner}`);
+      }
+      return;
+    }
     for (const corner of corners) {
       const isFront = corner === "FL" || corner === "FR";
-      const effIntensity = isFront ? (braking ? intensity * 0.48 : Math.max(0, intensity - 0.55) * 0.55) : intensity;
+      const effIntensity = isFront
+        ? braking
+          ? intensity * 0.48
+          : Math.max(0, intensity - 0.55) * 0.55
+        : intensity;
       const w = carRig.wheels[corner];
       if (!w) continue;
       const key = `${carRig.name}_${corner}`;

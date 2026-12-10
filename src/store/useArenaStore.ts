@@ -1,0 +1,124 @@
+import { create } from "zustand";
+import type { CameraMode, FleetCarId, InputState, ParkedSlotSummary } from "../types/arena.ts";
+
+export interface EngineActions {
+  setCameraMode: (mode: CameraMode) => void;
+  clearMarks: () => void;
+  resetArena: () => void;
+  swapToSlotIndex: (slotIndex: number) => void;
+  sayHi: () => void;
+  setTouchInput: (key: keyof InputState, pressed: boolean) => void;
+}
+
+const noopActions: EngineActions = {
+  setCameraMode: () => {},
+  clearMarks: () => {},
+  resetArena: () => {},
+  swapToSlotIndex: () => {},
+  sayHi: () => {},
+  setTouchInput: () => {},
+};
+
+export interface ArenaStoreState {
+  loaderProgress: number;
+  loaderStatus: string;
+  loaderDone: boolean;
+
+  activeCarId: FleetCarId;
+  camMode: CameraMode;
+
+  driftBadge: string;
+  isDrifting: boolean;
+
+  zoneCode: string;
+  zoneTitle: string;
+  zoneDistLabel: string;
+  atZone: boolean;
+
+  inAboutZone: boolean;
+  aboutDismissed: boolean;
+  aboutSaidHi: boolean;
+
+  inOpenBay: boolean;
+  garageDismissed: boolean;
+  openBayNum: string;
+  parkedCars: ParkedSlotSummary[];
+
+  activeKeys: InputState;
+  actions: EngineActions;
+
+  setActions: (actions: EngineActions) => void;
+  setLoader: (progress: number, status: string, done?: boolean) => void;
+  dismissAbout: () => void;
+  dismissGarage: () => void;
+  markSaidHi: () => void;
+}
+
+type TelemetryListener = (speedStr: string, slipStr: string) => void;
+const telemetryListeners = new Set<TelemetryListener>();
+let lastSpeedStr = "0";
+let lastSlipStr = "0.0";
+
+export function subscribeLiveTelemetry(listener: TelemetryListener): () => void {
+  telemetryListeners.add(listener);
+  listener(lastSpeedStr, lastSlipStr);
+  return () => {
+    telemetryListeners.delete(listener);
+  };
+}
+
+export function publishLiveTelemetry(speedStr: string, slipStr: string): void {
+  if (speedStr === lastSpeedStr && slipStr === lastSlipStr) return;
+  lastSpeedStr = speedStr;
+  lastSlipStr = slipStr;
+  for (const listener of telemetryListeners) {
+    listener(speedStr, slipStr);
+  }
+}
+
+export const useArenaStore = create<ArenaStoreState>((set, get) => ({
+  loaderProgress: 8,
+  loaderStatus: "Loading 3D portfolio arena & car rigs...",
+  loaderDone: false,
+
+  activeCarId: "lbworks_gtr",
+  camMode: "topdown",
+
+  driftBadge: "READY",
+  isDrifting: false,
+
+  zoneCode: "ZONE 01",
+  zoneTitle: "PRINSON ROYAL NAZARETH",
+  zoneDistLabel: "24 m ahead",
+  atZone: false,
+
+  inAboutZone: false,
+  aboutDismissed: false,
+  aboutSaidHi: false,
+
+  inOpenBay: false,
+  garageDismissed: false,
+  openBayNum: "01",
+  parkedCars: [],
+
+  activeKeys: {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    handbrake: false,
+  },
+
+  actions: noopActions,
+
+  setActions: (actions) => set({ actions }),
+  setLoader: (loaderProgress, loaderStatus, loaderDone = false) =>
+    set({ loaderProgress, loaderStatus, loaderDone }),
+  dismissAbout: () => set({ aboutDismissed: true }),
+  dismissGarage: () => set({ garageDismissed: true }),
+  markSaidHi: () => {
+    if (get().aboutSaidHi) return;
+    set({ aboutSaidHi: true });
+    get().actions.sayHi();
+  },
+}));
