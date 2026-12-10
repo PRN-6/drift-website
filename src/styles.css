@@ -376,25 +376,139 @@ body {
   }
 }
 
-/* Zone 03 About Editorial Overlay */
-.about-panel {
+/* Zone 02 Race Paddock & Zone 03 About Spatial Panels */
+.about-panel,
+.garage-panel {
+  position: fixed;
+  top: 76px;
+  left: 20px;
+  z-index: 15;
   pointer-events: none;
-  align-self: flex-start;
-  width: min(388px, 100%);
-  padding: 15px 18px 14px;
-  border-radius: 13px;
-  margin-top: 8px;
-  margin-bottom: auto;
   opacity: 0;
   transform: translateY(-8px) scale(0.985);
   transition: opacity 0.22s ease, transform 0.22s ease;
   color: #1f242c;
 }
 
-.about-panel.visible {
+.about-panel {
+  width: min(388px, calc(100vw - 40px));
+  padding: 15px 18px 14px;
+  border-radius: 13px;
+}
+
+.garage-panel {
+  width: min(344px, calc(100vw - 40px));
+  padding: 14px 16px 14px;
+  border-radius: 13px;
+}
+
+.about-panel.visible,
+.garage-panel.visible {
   pointer-events: auto;
   opacity: 1;
   transform: translateY(0) scale(1);
+}
+
+.garage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.garage-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: #059669;
+}
+
+.garage-note {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #475569;
+  margin-bottom: 10px;
+}
+
+.garage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.garage-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #0f172a;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+
+.garage-card:hover {
+  border-color: #2563eb;
+  background: rgba(255, 255, 255, 0.96);
+  transform: translateX(2px);
+}
+
+.garage-card-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.garage-bay-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #0f172a;
+  color: #f8fafc;
+  flex-shrink: 0;
+}
+
+.garage-car-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.garage-car-name {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.garage-car-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: #64748b;
+  letter-spacing: 0.06em;
+}
+
+.garage-drive-cta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: #2563eb;
+  flex-shrink: 0;
 }
 
 .about-header {

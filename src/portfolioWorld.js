@@ -10,17 +10,17 @@ const LANDMARK_HEADING = (-3 * Math.PI) / 4;
 
 const PADDOCK_POS = { x: -24, z: 15 };
 const PADDOCK_HEADING = (-3 * Math.PI) / 4;
-const BAY_SPACING = 3.20;
+const BAY_SPACING = 3.45;
 
 const ABOUT_POS = { x: 31, z: -3 };
 const ABOUT_HEADING = (-3 * Math.PI) / 4;
 
 const EXTRA_CAR_DEFS = [
-  { id: "audi_r8c", url: "/models/parked_audi_r8c.glb", tag: "01 · AUDI R8C", hx: 0.99, hz: 2.38 },
-  { id: "mclaren_650s", url: "/models/parked_mclaren_650s.glb", tag: "02 · 650S GT3", hx: 1.04, hz: 2.32 },
-  { id: "porsche_992", url: "/models/parked_porsche_992.glb", tag: "03 · 992 GT3 R", hx: 1.02, hz: 2.38 },
-  { id: "bmw_m4", url: "/models/parked_bmw_m4.glb", tag: "04 · M4 GT3 EVO", hx: 1.02, hz: 2.50 },
-  { id: "redbull_rb22", url: "/models/parked_rb22.glb", tag: "05 · REDBULL RB22", hx: 0.96, hz: 2.70 },
+  { id: "audi_r8c", url: "/models/parked_audi_r8c.glb", tag: "AUDI R8C", hx: 0.99, hz: 2.38 },
+  { id: "mclaren_650s", url: "/models/parked_mclaren_650s.glb", tag: "650S GT3", hx: 1.04, hz: 2.32 },
+  { id: "porsche_992", url: "/models/parked_porsche_992.glb", tag: "992 GT3 R", hx: 1.02, hz: 2.38 },
+  { id: "bmw_m4", url: "/models/parked_bmw_m4.glb", tag: "M4 GT3 EVO", hx: 1.02, hz: 2.50 },
+  { id: "redbull_rb22", url: "/models/parked_rb22.glb", tag: "REDBULL RB22", hx: 0.96, hz: 2.70 },
 ];
 
 function localToWorld(origin, heading, lx, lz) {
@@ -32,13 +32,9 @@ function localToWorld(origin, heading, lx, lz) {
   };
 }
 
-function createPaddockFloorTexture(slots, padW, padD) {
-  const w = 1024;
-  const h = 512;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
+function drawPaddockFloorCanvas(canvas, ctx, slots, padW, padD, carLabelLookup) {
+  const w = canvas.width;
+  const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
   const pxPerM_X = w / padW;
@@ -46,9 +42,9 @@ function createPaddockFloorTexture(slots, padW, padD) {
   const cx = w * 0.5;
   const cz = h * 0.5;
 
-  // Clean outer light architectural border + dark asphalt parking pad so white/silver cars pop crisply
+  // Clean outer light architectural border + dark asphalt parking pad for 6 stalls (1 open + 5 parked)
   const pad = 14;
-  ctx.fillStyle = "rgba(218, 224, 234, 0.88)";
+  ctx.fillStyle = "rgba(218, 224, 234, 0.90)";
   ctx.fillRect(pad, pad, w - pad * 2, h - pad * 2);
 
   const innerPadX = pad + 18;
@@ -57,10 +53,32 @@ function createPaddockFloorTexture(slots, padW, padD) {
   ctx.fillStyle = "rgba(32, 38, 48, 0.92)";
   ctx.fillRect(innerPadX, innerTop, w - innerPadX * 2, innerBot - innerTop);
 
-  // Subtle stall center guidelines & painted bay separators
+  // Subtle stall center guidelines, painted dividers, and empty drop-off bay indicator
+  const halfSpan = (slots.length * BAY_SPACING) * 0.5;
+  for (const s of slots) {
+    if (!s.carId) {
+      const bayLeft = cx + (s.lx - BAY_SPACING * 0.5) * pxPerM_X + 4;
+      const bayW = BAY_SPACING * pxPerM_X - 8;
+      ctx.fillStyle = "rgba(16, 185, 129, 0.14)";
+      ctx.fillRect(bayLeft, innerTop + 6, bayW, innerBot - innerTop - 12);
+      ctx.strokeStyle = "rgba(52, 211, 153, 0.72)";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([10, 7]);
+      ctx.strokeRect(bayLeft + 3, innerTop + 10, bayW - 6, innerBot - innerTop - 20);
+      ctx.setLineDash([]);
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(167, 243, 208, 0.90)";
+      ctx.font = "700 13px 'JetBrains Mono', monospace";
+      ctx.fillText("PARK HERE", cx + s.lx * pxPerM_X, cz - 8);
+      ctx.font = "600 11px 'JetBrains Mono', monospace";
+      ctx.fillStyle = "rgba(167, 243, 208, 0.68)";
+      ctx.fillText("SWAP CAR", cx + s.lx * pxPerM_X, cz + 12);
+    }
+  }
+
   ctx.strokeStyle = "rgba(241, 245, 249, 0.78)";
   ctx.lineWidth = 3;
-  const halfSpan = (slots.length * BAY_SPACING) * 0.5;
   for (let i = 0; i <= slots.length; i++) {
     const lx = -halfSpan + i * BAY_SPACING;
     const px = cx + lx * pxPerM_X;
@@ -84,8 +102,11 @@ function createPaddockFloorTexture(slots, padW, padD) {
   ctx.font = "700 13px 'JetBrains Mono', monospace";
   for (const s of slots) {
     const px = cx + s.lx * pxPerM_X;
-    ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
-    ctx.fillText(s.tag, px, innerBot + 24);
+    const label = s.carId
+      ? `${s.bayNum} · ${carLabelLookup?.[s.carId] || s.tag}`
+      : `${s.bayNum} · OPEN BAY`;
+    ctx.fillStyle = s.carId ? "rgba(15, 23, 42, 0.86)" : "rgba(5, 150, 105, 0.95)";
+    ctx.fillText(label, px, innerBot + 24);
   }
 
   // Architectural corner brackets
@@ -102,17 +123,31 @@ function createPaddockFloorTexture(slots, padW, padD) {
   ctx.fillStyle = "rgba(15, 19, 28, 0.72)";
   ctx.font = "700 16px 'JetBrains Mono', monospace";
   ctx.textAlign = "left";
-  ctx.fillText("02 // RACE PADDOCK · PARKING BAY", pad + 18, h - 22);
+  ctx.fillText("02 // RACE PADDOCK · CAR SWAP BAY", pad + 18, h - 22);
 
   ctx.fillStyle = "rgba(214, 52, 24, 0.88)";
   ctx.textAlign = "right";
-  ctx.fillText("5 SHOWCASE CARS", w - pad - 18, h - 22);
+  ctx.fillText("PARK IN OPEN BAY TO SWAP", w - pad - 18, h - 22);
+}
+
+function createPaddockFloorTexture(slots, padW, padD, carLabelLookup) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1280;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d");
+  drawPaddockFloorCanvas(canvas, ctx, slots, padW, padD, carLabelLookup);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   tex.needsUpdate = true;
-  return tex;
+  return {
+    tex,
+    redraw(nextLookup) {
+      drawPaddockFloorCanvas(canvas, ctx, slots, padW, padD, nextLookup || carLabelLookup);
+      tex.needsUpdate = true;
+    },
+  };
 }
 
 function addGuideChevrons(targetPos, chevGeo, chevMat, distances, group) {
@@ -735,41 +770,62 @@ export function createPortfolioWorld(scene) {
   const count119Mesh = finalizeStaticBatch(countBucket119, aboutInkMat, group, true);
   if (count119Mesh) count119Mesh.visible = false;
 
-  // Dedicated Zone 02: Race Paddock Parking Bay for all 5 cars from extra cars/
+  // Dedicated Zone 02: Race Paddock 6-bay Parking Pit (1 open bay for your current car + 5 selectable showcase cars)
   const obstacles = [];
-  const halfMid = (EXTRA_CAR_DEFS.length - 1) * 0.5;
-  const parkedSlots = EXTRA_CAR_DEFS.map((def, idx) => {
+  const totalSlots = 6;
+  const halfMid = (totalSlots - 1) * 0.5;
+  const parkedSlots = Array.from({ length: totalSlots }, (_, idx) => {
+    const def = idx === 0 ? null : EXTRA_CAR_DEFS[idx - 1];
     const lx = (idx - halfMid) * BAY_SPACING;
     const lz = -0.15;
     const world = localToWorld(PADDOCK_POS, PADDOCK_HEADING, lx, lz);
+    const exitWorld = localToWorld(PADDOCK_POS, PADDOCK_HEADING, lx, 6.5);
     const obstacle = {
       x: world.x,
       z: world.z,
       heading: PADDOCK_HEADING,
-      hx: def.hx,
-      hz: def.hz,
+      hx: def ? def.hx : 1.04,
+      hz: def ? def.hz : 2.42,
+      active: Boolean(def),
     };
     obstacles.push(obstacle);
     return {
-      ...def,
+      slotIndex: idx,
+      bayNum: `0${idx + 1}`,
+      carId: def ? def.id : null,
+      url: def ? def.url : null,
+      tag: def ? def.tag : "OPEN BAY",
       lx,
       lz,
       worldX: world.x,
       worldZ: world.z,
+      exitX: exitWorld.x,
+      exitZ: exitWorld.z,
       heading: PADDOCK_HEADING,
       obstacle,
     };
   });
 
-  const paddockW = 18.6;
-  const paddockD = 9.8;
-  const paddockTex = createPaddockFloorTexture(parkedSlots, paddockW, paddockD);
+  const paddockCenterWorld = localToWorld(PADDOCK_POS, PADDOCK_HEADING, 0, -0.15);
+  obstacles.push({
+    x: paddockCenterWorld.x,
+    z: paddockCenterWorld.z,
+    heading: PADDOCK_HEADING,
+    hx: 11.7,
+    hz: 3.7,
+    active: true,
+    aiKeepOut: true,
+  });
+
+  const paddockW = 23.4;
+  const paddockD = 10.0;
+  const paddockFloor = createPaddockFloorTexture(parkedSlots, paddockW, paddockD);
   const paddockGeo = new THREE.PlaneGeometry(paddockW, paddockD);
   paddockGeo.rotateX(-Math.PI / 2);
   const paddockMat = new THREE.MeshBasicMaterial({
-    map: paddockTex,
+    map: paddockFloor.tex,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.94,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -780,9 +836,40 @@ export function createPortfolioWorld(scene) {
   paddockMesh.renderOrder = 1;
   group.add(paddockMesh);
 
+  // Subtle glowing 3D perimeter frame highlight on the currently open parking stall
+  const openShape = new THREE.Shape();
+  const fw = 1.56;
+  const fd = 2.95;
+  const ft = 0.09;
+  openShape.moveTo(-fw, -fd);
+  openShape.lineTo(fw, -fd);
+  openShape.lineTo(fw, fd);
+  openShape.lineTo(-fw, fd);
+  openShape.closePath();
+  const innerHole = new THREE.Path();
+  innerHole.moveTo(-(fw - ft), -(fd - ft));
+  innerHole.lineTo(-(fw - ft), fd - ft);
+  innerHole.lineTo(fw - ft, fd - ft);
+  innerHole.lineTo(fw - ft, -(fd - ft));
+  innerHole.closePath();
+  openShape.holes.push(innerHole);
+  const openBayGeo = new THREE.ShapeGeometry(openShape);
+  openBayGeo.rotateX(-Math.PI / 2);
+  const openBayMat = new THREE.MeshBasicMaterial({
+    color: 0x10b981,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const openBayFrame = new THREE.Mesh(openBayGeo, openBayMat);
+  openBayFrame.position.set(parkedSlots[0].worldX, 0.012, parkedSlots[0].worldZ);
+  openBayFrame.rotation.y = PADDOCK_HEADING;
+  openBayFrame.renderOrder = 2;
+  group.add(openBayFrame);
+
   // Batched dark rubber wheel stops behind every parked bay (1 draw call)
   const stopGeos = parkedSlots.map((s) => {
-    const g = new THREE.BoxGeometry(1.65, 0.13, 0.24);
+    const g = new THREE.BoxGeometry(1.72, 0.13, 0.24);
     const w = localToWorld(PADDOCK_POS, PADDOCK_HEADING, s.lx, -3.02);
     g.rotateY(PADDOCK_HEADING);
     g.translate(w.x, 0.065, w.z);
@@ -812,11 +899,11 @@ export function createPortfolioWorld(scene) {
     {
       id: "paddock",
       code: "02",
-      title: "RACE PADDOCK · 5 CARS",
-      subtitle: "Audi R8C · 650S GT3 · 992 GT3 R · M4 GT3 · RB22",
+      title: "RACE PADDOCK · CAR SWAP",
+      subtitle: "Park in Open Bay to Select Any Car",
       x: PADDOCK_POS.x,
       z: PADDOCK_POS.z,
-      triggerRadius: 13.5,
+      triggerRadius: 15.5,
     },
     {
       id: "about",
@@ -836,6 +923,20 @@ export function createPortfolioWorld(scene) {
     obstacles,
     parkedSlots,
     zones,
+    getEmptySlot() {
+      return parkedSlots.find((s) => !s.carId) || parkedSlots[0];
+    },
+    updatePaddockFloor(carLabelLookup) {
+      paddockFloor.redraw(carLabelLookup);
+      const empty = parkedSlots.find((s) => !s.carId) || parkedSlots[0];
+      openBayFrame.position.set(empty.worldX, 0.012, empty.worldZ);
+    },
+    pulsePaddockHighlight(timeSec, isParkedInOpenBay) {
+      openBayMat.color.setHex(isParkedInOpenBay ? 0x2563eb : 0x10b981);
+      openBayMat.opacity = isParkedInOpenBay
+        ? 0.88
+        : 0.42 + 0.34 * (0.5 + 0.5 * Math.sin(timeSec * 3.4));
+    },
     resetLetters() {
       for (const b of letters) {
         b.pos.set(b.homePos.x, 0, b.homePos.z);

@@ -882,6 +882,7 @@ function computeObstacleRepulsion(pos, obstacles) {
   let rx = 0;
   let rz = 0;
   for (const obs of obstacles) {
+    if (obs.active === false) continue;
     const fwdX = Math.sin(obs.heading);
     const fwdZ = Math.cos(obs.heading);
     const leftX = Math.cos(obs.heading);
@@ -1006,6 +1007,7 @@ export function resolveCarCollision(carA, carB) {
  * 2D SAT rigid-body collision between a car and a static infinite-mass 3D monument OBB.
  */
 export function resolveCarObstacleCollision(car, obs) {
+  if (obs.active === false) return 0;
   const sep = findSatSeparation(
     car.pos.x,
     car.pos.z,

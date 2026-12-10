@@ -33,7 +33,7 @@
           <span class="brand-dot"></span>
           <div>
             <div class="brand-title">PRINSON ROYAL NAZARETH</div>
-            <div class="brand-sub">Drive to landmarks &middot; Chase GT1 orbits when idle</div>
+            <div id="brand-sub" class="brand-sub">Driving: LB-WORKS GT-R &middot; Chase GT1 orbits when idle</div>
           </div>
         </div>
 
@@ -82,6 +82,18 @@
             <span class="about-chai">CHAI &#8599;</span>
           </div>
         </div>
+      </aside>
+
+      <!-- Spatial Zone 02 Race Paddock Car Swap Selector (opens when parked inside Open Bay) -->
+      <aside id="garage-panel" class="garage-panel pill-surface" aria-hidden="true">
+        <div class="garage-header">
+          <span class="garage-eyebrow">02 // RACE PADDOCK &middot; CAR SWAP</span>
+          <button id="garage-close" class="about-close" type="button" title="Close Swap Menu">&times;</button>
+        </div>
+        <div id="garage-parked-note" class="garage-note">
+          Parked in Open Bay &middot; Click any parked car below or on the bay to drive it
+        </div>
+        <div id="garage-list" class="garage-list"></div>
       </aside>
 
       <footer class="hud-bottom">

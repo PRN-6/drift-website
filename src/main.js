@@ -3,7 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 import "./styles.css";
-import { setupCarRig, setupParkedCar } from "./carRig.js";
+import { setupCarRig } from "./carRig.js";
 import {
   PlayerDriftPhysics,
   ChaseDriftAI,
@@ -227,16 +227,60 @@ async function init() {
   const smokeSystem = new DriftSmokeSystem(scene, 140);
   const portfolioWorld = createPortfolioWorld(scene);
 
-  // Load both GT-Rs and all 5 Race Paddock cars before dismissing loader so all bays are immediately populated
+  // Load both GT-Rs and all 5 Race Paddock cars as full drivable rigs so any car can be swapped & driven
   loaderStatus.textContent = "Loading GT-R showcase & Race Paddock lineup...";
   loaderBar.style.width = "30%";
+
+  const FLEET_META = {
+    lbworks_gtr: {
+      name: "LB-WORKS GT-R R35",
+      shortTag: "LB-WORKS R35",
+      badge: "WIDEBODY DRIFT",
+      rigOpts: { unitScale: 100, materialMode: "lbworks", rigMode: "lbworks", yPad: 0.012 },
+    },
+    audi_r8c: {
+      name: "AUDI R8C",
+      shortTag: "AUDI R8C",
+      badge: "LE MANS PROTOTYPE",
+      rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    },
+    mclaren_650s: {
+      name: "McLAREN 650S GT3",
+      shortTag: "650S GT3",
+      badge: "GT3 RACE SPEC",
+      rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    },
+    porsche_992: {
+      name: "PORSCHE 992 GT3 R",
+      shortTag: "992 GT3 R",
+      badge: "MANTHEY #91 GT3",
+      rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    },
+    bmw_m4: {
+      name: "BMW M4 GT3 EVO",
+      shortTag: "M4 GT3 EVO",
+      badge: "MOTORSPORT GT3",
+      rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    },
+    redbull_rb22: {
+      name: "RED BULL RB22",
+      shortTag: "REDBULL RB22",
+      badge: "2026 F1 CAR",
+      rigOpts: { unitScale: 1, materialMode: "showroom", rigMode: "auto", yPad: 0 },
+    },
+  };
+
+  const carLabelLookup = Object.fromEntries(
+    Object.entries(FLEET_META).map(([id, meta]) => [id, meta.shortTag])
+  );
 
   const gltfLoader = new GLTFLoader();
   const loadModel = (url) =>
     new Promise((resolve, reject) => gltfLoader.load(url, resolve, undefined, reject));
 
+  const occupiedInitSlots = portfolioWorld.parkedSlots.filter((s) => Boolean(s.url && s.carId));
   let loadedCount = 0;
-  const totalAssets = 2 + portfolioWorld.parkedSlots.length;
+  const totalAssets = 2 + occupiedInitSlots.length;
   const bumpProgress = () => {
     loadedCount++;
     loaderBar.style.width = `${Math.round(30 + (loadedCount / totalAssets) * 65)}%`;
@@ -254,38 +298,72 @@ async function init() {
   ]);
 
   const parkedPromise = Promise.allSettled(
-    portfolioWorld.parkedSlots.map(async (slot) => {
+    occupiedInitSlots.map(async (slot) => {
       const gltf = await loadModel(slot.url);
       bumpProgress();
-      const parked = setupParkedCar(gltf.scene, slot.id, maxAnisotropy);
-      parked.root.position.set(slot.worldX, 0, slot.worldZ);
-      parked.root.rotation.y = slot.heading;
-      slot.obstacle.hx = parked.size.x * 0.48;
-      slot.obstacle.hz = parked.size.z * 0.48;
-      portfolioWorld.group.add(parked.root);
+      return { slot, gltf };
     })
   );
 
   const [[lbGltf, gt1Gltf], parkedResults] = await Promise.all([heroPromise, parkedPromise]);
+
+  const carRigs = {};
+  carRigs.lbworks_gtr = setupCarRig(
+    lbGltf.scene,
+    "LBWorks_GTR",
+    FLEET_META.lbworks_gtr.rigOpts,
+    maxAnisotropy
+  );
+  carRigs.lbworks_gtr.root.userData.fleetCarId = "lbworks_gtr";
+  scene.add(carRigs.lbworks_gtr.root);
+
+  const chaseRig = setupCarRig(gt1Gltf.scene, "GT1_JRM22", false, maxAnisotropy);
+  scene.add(chaseRig.root);
+
+  function parkRigInSlot(rig, slot) {
+    rig.root.position.set(slot.worldX, 0, slot.worldZ);
+    rig.root.rotation.set(0, slot.heading, 0);
+    rig.body.rotation.set(0, 0, 0);
+    for (const w of Object.values(rig.wheels)) {
+      if (w.steerable) w.steerPivot.rotation.y = 0;
+    }
+    rig.setLightsEnabled(false);
+    slot.obstacle.hx = rig.size.x * 0.48;
+    slot.obstacle.hz = rig.size.z * 0.48;
+    slot.obstacle.active = true;
+  }
+
   parkedResults.forEach((res, idx) => {
     if (res.status === "rejected") {
-      console.error(`[Paddock] Failed to load ${portfolioWorld.parkedSlots[idx]?.id}:`, res.reason);
+      console.error(`[Paddock] Failed to load ${occupiedInitSlots[idx]?.carId}:`, res.reason);
+      return;
     }
+    const { slot, gltf } = res.value;
+    const meta = FLEET_META[slot.carId];
+    const rig = setupCarRig(gltf.scene, slot.carId, meta.rigOpts, maxAnisotropy);
+    rig.root.userData.fleetCarId = slot.carId;
+    carRigs[slot.carId] = rig;
+    scene.add(rig.root);
+    parkRigInSlot(rig, slot);
   });
 
-  const playerRig = setupCarRig(lbGltf.scene, "LBWorks_GTR", true, maxAnisotropy);
-  const chaseRig = setupCarRig(gt1Gltf.scene, "GT1_JRM22", false, maxAnisotropy);
-  scene.add(playerRig.root);
-  scene.add(chaseRig.root);
+  let activeCarId = "lbworks_gtr";
+  let playerRig = carRigs[activeCarId];
+  playerRig.setLightsEnabled(true);
+  portfolioWorld.updatePaddockFloor(carLabelLookup);
 
   // Initialize drift physics & autonomous chase AI
   const playerPhysics = new PlayerDriftPhysics();
   const chaseAI = new ChaseDriftAI();
-  // Spawn facing Zone 01, Zone 02 Paddock (?spawn=paddock), or Zone 03 About (?spawn=about)
+  // Spawn facing Zone 01, Zone 02 Paddock (?spawn=paddock / ?spawn=parked), or Zone 03 About (?spawn=about)
   const urlParams = new URLSearchParams(window.location.search);
   const spawnZone = urlParams.get("spawn");
   if (spawnZone === "paddock") {
-    playerPhysics.reset(-23, 6, -Math.PI / 4);
+    const emptySlot = portfolioWorld.getEmptySlot();
+    playerPhysics.reset(emptySlot.exitX, emptySlot.exitZ, emptySlot.heading + Math.PI);
+  } else if (spawnZone === "parked") {
+    const emptySlot = portfolioWorld.getEmptySlot();
+    playerPhysics.reset(emptySlot.worldX, emptySlot.worldZ, emptySlot.heading);
   } else if (spawnZone === "about") {
     playerPhysics.reset(23, -11, Math.PI / 4);
   } else {
@@ -438,6 +516,129 @@ async function init() {
   const sayHiBtn = document.getElementById("btn-say-hi");
   const sayHiCount = document.getElementById("sayhi-count");
 
+  const brandSub = document.getElementById("brand-sub");
+  const garagePanel = document.getElementById("garage-panel");
+  const garageCloseBtn = document.getElementById("garage-close");
+  const garageNote = document.getElementById("garage-parked-note");
+  const garageList = document.getElementById("garage-list");
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+
+  let garageDismissed = false;
+  let lastGarageVisible = false;
+  let lastGarageSignature = "";
+  let currentInOpenBay = false;
+
+  function renderGarageSelector() {
+    if (!garageList) return;
+    const emptySlot = portfolioWorld.getEmptySlot();
+    const activeMeta = FLEET_META[activeCarId];
+    if (garageNote && activeMeta) {
+      garageNote.textContent = `Keeping ${activeMeta.shortTag} in Bay ${emptySlot.bayNum} · Pick any parked car below or click on its bay`;
+    }
+    garageList.innerHTML = "";
+    for (const slot of portfolioWorld.parkedSlots) {
+      if (!slot.carId || !carRigs[slot.carId]) continue;
+      const meta = FLEET_META[slot.carId];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "garage-card";
+      btn.dataset.slotIndex = String(slot.slotIndex);
+      btn.dataset.carId = slot.carId;
+      btn.innerHTML = `
+        <span class="garage-card-main">
+          <span class="garage-bay-tag">BAY ${slot.bayNum}</span>
+          <span class="garage-car-info">
+            <span class="garage-car-name">${meta.name}</span>
+            <span class="garage-car-badge">${meta.badge}</span>
+          </span>
+        </span>
+        <span class="garage-drive-cta">DRIVE &rarr;</span>
+      `;
+      btn.addEventListener("click", () => swapToSlot(slot));
+      garageList.appendChild(btn);
+    }
+  }
+
+  function swapToSlot(targetSlot) {
+    if (!targetSlot || !targetSlot.carId || !carRigs[targetSlot.carId]) return;
+    const openSlot = portfolioWorld.getEmptySlot();
+
+    // 1. Park the previously driven car cleanly inside the open parking bay
+    const oldRig = playerRig;
+    const oldCarId = activeCarId;
+    openSlot.carId = oldCarId;
+    parkRigInSlot(oldRig, openSlot);
+
+    // 2. Claim the selected car and spawn it on the front pit apron ready to drive
+    const newCarId = targetSlot.carId;
+    const newRig = carRigs[newCarId];
+    targetSlot.carId = null;
+    targetSlot.obstacle.active = false;
+
+    activeCarId = newCarId;
+    playerRig = newRig;
+    playerRig.setLightsEnabled(true);
+    carPairs[0][0] = playerRig;
+
+    playerPhysics.reset(targetSlot.exitX, targetSlot.exitZ, targetSlot.heading);
+    playerRig.applyTelemetry(playerPhysics.toTelemetry(), 0.016);
+    portfolioWorld.updatePaddockFloor(carLabelLookup);
+
+    if (brandSub) {
+      brandSub.textContent = `Driving: ${FLEET_META[activeCarId].shortTag} · Chase GT1 orbits when idle`;
+    }
+
+    garageDismissed = false;
+    lastGarageVisible = false;
+    lastGarageSignature = "";
+    garagePanel?.classList.remove("visible");
+    garagePanel?.setAttribute("aria-hidden", "true");
+    canvas.style.cursor = "";
+  }
+
+  garageCloseBtn?.addEventListener("click", () => {
+    garageDismissed = true;
+    lastGarageVisible = false;
+    garagePanel?.classList.remove("visible");
+    garagePanel?.setAttribute("aria-hidden", "true");
+  });
+
+  function pickParkedCarAtEvent(e) {
+    const rect = canvas.getBoundingClientRect();
+    pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    const parkedRoots = portfolioWorld.parkedSlots
+      .filter((s) => s.carId && carRigs[s.carId])
+      .map((s) => carRigs[s.carId].root);
+    if (parkedRoots.length === 0) return null;
+    const hits = raycaster.intersectObjects(parkedRoots, true);
+    if (hits.length === 0) return null;
+    let obj = hits[0].object;
+    while (obj && !obj.userData.fleetCarId) obj = obj.parent;
+    const clickedCarId = obj?.userData?.fleetCarId;
+    return clickedCarId ? portfolioWorld.parkedSlots.find((s) => s.carId === clickedCarId) || null : null;
+  }
+
+  let hoverCheckAt = 0;
+  canvas.addEventListener("pointermove", (e) => {
+    if (!currentInOpenBay) {
+      if (canvas.style.cursor) canvas.style.cursor = "";
+      return;
+    }
+    const now = performance.now();
+    if (now - hoverCheckAt < 65) return;
+    hoverCheckAt = now;
+    canvas.style.cursor = pickParkedCarAtEvent(e) ? "pointer" : "";
+  });
+
+  canvas.addEventListener("click", (e) => {
+    if (!currentInOpenBay) return;
+    const slot = pickParkedCarAtEvent(e);
+    if (slot) swapToSlot(slot);
+  });
+
   let aboutDismissed = false;
   let lastAboutVisible = false;
   aboutCloseBtn?.addEventListener("click", () => {
@@ -553,36 +754,36 @@ async function init() {
       const rightZ = Math.sin(cy);
 
       if (camMode === "topdown") {
-        // SimCity / Clash of Clans style 45-deg isometric overhead diorama angle
-        const focusX = playerPhysics.pos.x * 0.65 + chaseAI.pos.x * 0.35 + playerPhysics.vel.x * 0.14;
-        const focusZ = playerPhysics.pos.z * 0.65 + chaseAI.pos.z * 0.35 + playerPhysics.vel.z * 0.14;
+        // SimCity / Clash of Clans style 45-deg isometric overhead diorama angle following main car only
+        const focusX = playerPhysics.pos.x + playerPhysics.vel.x * 0.16;
+        const focusZ = playerPhysics.pos.z + playerPhysics.vel.z * 0.16;
         const dynHeight = 18.5 + Math.min(7.0, velSpeed * 0.18);
         const isoDist = 17.5 + Math.min(6.0, velSpeed * 0.16);
         camDesiredPos.set(focusX - isoDist, dynHeight, focusZ - isoDist);
         camDesiredLook.set(focusX, 0.5, focusZ);
       } else if (camMode === "chase") {
-        // Framed behind BOTH cars so the chasing GT1 #22 and player LB-Works R35 are both visible
+        // Dynamic chase camera locked onto the main player car only
         camDesiredPos.set(
-          playerPhysics.pos.x - fwdX * 14.5 + rightX * 2.8,
-          3.9,
-          playerPhysics.pos.z - fwdZ * 14.5 + rightZ * 2.8
+          playerPhysics.pos.x - fwdX * 10.5 + rightX * 1.4,
+          3.4,
+          playerPhysics.pos.z - fwdZ * 10.5 + rightZ * 1.4
         );
         camDesiredLook.set(
-          playerPhysics.pos.x * 0.68 + chaseAI.pos.x * 0.32 + fwdX * 0.6,
+          playerPhysics.pos.x + fwdX * 2.5,
           0.9,
-          playerPhysics.pos.z * 0.68 + chaseAI.pos.z * 0.32 + fwdZ * 0.6
+          playerPhysics.pos.z + fwdZ * 2.5
         );
       } else {
-        // Wide angled side-rear camera showing both LB-Works R35 and chasing GT1 #22 side-by-side
+        // Wide angled 3/4 drift camera locked onto the main player car only
         camDesiredPos.set(
-          playerPhysics.pos.x - fwdX * 13.5 + rightX * 6.0,
-          4.6,
-          playerPhysics.pos.z - fwdZ * 13.5 + rightZ * 6.0
+          playerPhysics.pos.x - fwdX * 12.0 + rightX * 5.2,
+          4.4,
+          playerPhysics.pos.z - fwdZ * 12.0 + rightZ * 5.2
         );
         camDesiredLook.set(
-          (playerPhysics.pos.x + chaseAI.pos.x) * 0.5,
+          playerPhysics.pos.x + fwdX * 1.5,
           0.9,
-          (playerPhysics.pos.z + chaseAI.pos.z) * 0.5
+          playerPhysics.pos.z + fwdZ * 1.5
         );
       }
 
@@ -625,6 +826,36 @@ async function init() {
     }
 
     const prox = portfolioWorld.evaluateProximity(playerPhysics.pos);
+    const emptySlot = portfolioWorld.getEmptySlot();
+    const distToOpenBay = Math.hypot(
+      playerPhysics.pos.x - emptySlot.worldX,
+      playerPhysics.pos.z - emptySlot.worldZ
+    );
+    const inOpenBay = distToOpenBay <= 2.75 && playerPhysics.speedKmh <= 12;
+    currentInOpenBay = inOpenBay;
+    portfolioWorld.pulsePaddockHighlight(clock.elapsedTime, inOpenBay);
+
+    if (!inOpenBay) {
+      garageDismissed = false;
+      if (lastGarageVisible) {
+        lastGarageVisible = false;
+        garagePanel?.classList.remove("visible");
+        garagePanel?.setAttribute("aria-hidden", "true");
+        if (canvas.style.cursor) canvas.style.cursor = "";
+      }
+    } else if (!garageDismissed) {
+      const sig = `${activeCarId}|${emptySlot.slotIndex}`;
+      if (sig !== lastGarageSignature) {
+        lastGarageSignature = sig;
+        renderGarageSelector();
+      }
+      if (!lastGarageVisible) {
+        lastGarageVisible = true;
+        garagePanel?.classList.add("visible");
+        garagePanel?.setAttribute("aria-hidden", "false");
+      }
+    }
+
     if (zonePill) {
       const targetZone = prox.activeZone || prox.nearest;
       const atZoneFlag = Boolean(prox.activeZone);
@@ -641,7 +872,13 @@ async function init() {
         lastZoneNameStr = targetZone.title;
         zoneName.textContent = targetZone.title;
       }
-      const distStr = atZoneFlag ? "AT LANDMARK" : `${prox.distToNearest} m ahead`;
+      const distStr = atZoneFlag
+        ? prox.activeZone.id === "paddock"
+          ? inOpenBay
+            ? "SELECT A CAR"
+            : "PARK IN OPEN BAY"
+          : "AT LANDMARK"
+        : `${prox.distToNearest} m ahead`;
       if (zoneDist && distStr !== lastZoneDistStr) {
         lastZoneDistStr = distStr;
         zoneDist.textContent = distStr;
