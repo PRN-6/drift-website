@@ -338,7 +338,7 @@ export class ChaseDriftAI {
     this._donutDir = 1;
   }
 
-  _updateDonutDrift(dt, player) {
+  _updateDonutDrift(dt, player, obstacles = []) {
     const relX = this.pos.x - player.pos.x;
     const relZ = this.pos.z - player.pos.z;
     const dist = Math.hypot(relX, relZ);
@@ -356,8 +356,14 @@ export class ChaseDriftAI {
     // Vector-field orbital convergence + strong outward escape when starting too close (< 6.0m)
     const closeEscape = smoothstep(6.2, 4.4, dist);
     const radialPull = clamp(radErr * 0.24 + vRadial * 0.09, -0.95, 0.85) - closeEscape * 1.35;
-    const desDirX = utX - urX * radialPull;
-    const desDirZ = utZ - urZ * radialPull;
+    let desDirX = utX - urX * radialPull;
+    let desDirZ = utZ - urZ * radialPull;
+
+    // Blend smooth obstacle deflection if main car parked beside a 3D landmark
+    const avoid = computeObstacleRepulsion(this.pos, obstacles);
+    desDirX += avoid.x * 2.2;
+    desDirZ += avoid.z * 2.2;
+
     const desLen = Math.hypot(desDirX, desDirZ) || 1;
     const dirX = desDirX / desLen;
     const dirZ = desDirZ / desLen;
@@ -418,7 +424,7 @@ export class ChaseDriftAI {
     });
   }
 
-  update(dt, player) {
+  update(dt, player, obstacles = []) {
     if (dt <= 0) return;
 
     const pFwdX = Math.sin(player.heading);
@@ -452,7 +458,7 @@ export class ChaseDriftAI {
     }
 
     if (this._isDonuting) {
-      this._updateDonutDrift(dt, player);
+      this._updateDonutDrift(dt, player, obstacles);
       return;
     }
 
@@ -491,6 +497,11 @@ export class ChaseDriftAI {
 
     this._tmpDelta.copy(this._tmpTarget).sub(this.pos);
     const distToTarget = this._tmpDelta.length();
+    if (obstacles.length > 0 && distToTarget > 0.4) {
+      const avoid = computeObstacleRepulsion(this.pos, obstacles);
+      this._tmpDelta.x += avoid.x * Math.min(distToTarget, 6.0);
+      this._tmpDelta.z += avoid.z * Math.min(distToTarget, 6.0);
+    }
 
     const targetBearing =
       distToTarget > 0.6 ? Math.atan2(this._tmpDelta.x, this._tmpDelta.z) : player.heading;
@@ -568,27 +579,49 @@ export class ChaseDriftAI {
   }
 }
 
-/**
- * 2D Oriented Bounding Box (SAT) rigid-body collision between two GT-Rs on XZ plane.
- */
-export function resolveCarCollision(carA, carB) {
-  const aHx = 1.06;
-  const aHz = 2.45;
-  const bHx = 1.02;
-  const bHz = 2.36;
+function computeObstacleRepulsion(pos, obstacles) {
+  let rx = 0;
+  let rz = 0;
+  for (const obs of obstacles) {
+    const fwdX = Math.sin(obs.heading);
+    const fwdZ = Math.cos(obs.heading);
+    const leftX = Math.cos(obs.heading);
+    const leftZ = -Math.sin(obs.heading);
+    const dx = pos.x - obs.x;
+    const dz = pos.z - obs.z;
 
-  const aFwdX = Math.sin(carA.heading);
-  const aFwdZ = Math.cos(carA.heading);
-  const aLeftX = Math.cos(carA.heading);
-  const aLeftZ = -Math.sin(carA.heading);
+    const lx = dx * leftX + dz * leftZ;
+    const lz = dx * fwdX + dz * fwdZ;
+    const cx = clamp(lx, -obs.hx, obs.hx);
+    const cz = clamp(lz, -obs.hz, obs.hz);
 
-  const bFwdX = Math.sin(carB.heading);
-  const bFwdZ = Math.cos(carB.heading);
-  const bLeftX = Math.cos(carB.heading);
-  const bLeftZ = -Math.sin(carB.heading);
+    const offL = lx - cx;
+    const offF = lz - cz;
+    const d = Math.hypot(offL, offF);
+    if (d > 0.001 && d < 4.2) {
+      const w = smoothstep(4.2, 1.0, d);
+      const wx = (offL / d) * leftX + (offF / d) * fwdX;
+      const wz = (offL / d) * leftZ + (offF / d) * fwdZ;
+      rx += wx * w;
+      rz += wz * w;
+    }
+  }
+  return { x: rx, z: rz };
+}
 
-  const dx = carA.pos.x - carB.pos.x;
-  const dz = carA.pos.z - carB.pos.z;
+function findSatSeparation(ax, az, aHeading, aHx, aHz, bx, bz, bHeading, bHx, bHz) {
+  const aFwdX = Math.sin(aHeading);
+  const aFwdZ = Math.cos(aHeading);
+  const aLeftX = Math.cos(aHeading);
+  const aLeftZ = -Math.sin(aHeading);
+
+  const bFwdX = Math.sin(bHeading);
+  const bFwdZ = Math.cos(bHeading);
+  const bLeftX = Math.cos(bHeading);
+  const bLeftZ = -Math.sin(bHeading);
+
+  const dx = ax - bx;
+  const dz = az - bz;
 
   const axes = [
     [aLeftX, aLeftZ],
@@ -601,36 +634,50 @@ export function resolveCarCollision(carA, carB) {
   let bestAxisX = 0;
   let bestAxisZ = 1;
 
-  for (const [ax, az] of axes) {
-    const distProj = Math.abs(dx * ax + dz * az);
-    const rA =
-      aHx * Math.abs(aLeftX * ax + aLeftZ * az) +
-      aHz * Math.abs(aFwdX * ax + aFwdZ * az);
-    const rB =
-      bHx * Math.abs(bLeftX * ax + bLeftZ * az) +
-      bHz * Math.abs(bFwdX * ax + bFwdZ * az);
-
+  for (const [ux, uz] of axes) {
+    const distProj = Math.abs(dx * ux + dz * uz);
+    const rA = aHx * Math.abs(aLeftX * ux + aLeftZ * uz) + aHz * Math.abs(aFwdX * ux + aFwdZ * uz);
+    const rB = bHx * Math.abs(bLeftX * ux + bLeftZ * uz) + bHz * Math.abs(bFwdX * ux + bFwdZ * uz);
     const overlap = rA + rB - distProj;
-    if (overlap <= 0) {
-      return 0;
-    }
+    if (overlap <= 0) return null;
     if (overlap < minOverlap) {
       minOverlap = overlap;
-      const sign = dx * ax + dz * az >= 0 ? 1 : -1;
-      bestAxisX = ax * sign;
-      bestAxisZ = az * sign;
+      const sign = dx * ux + dz * uz >= 0 ? 1 : -1;
+      bestAxisX = ux * sign;
+      bestAxisZ = uz * sign;
     }
   }
 
-  const push = minOverlap * 0.52;
-  carA.pos.x += bestAxisX * push;
-  carA.pos.z += bestAxisZ * push;
-  carB.pos.x -= bestAxisX * push;
-  carB.pos.z -= bestAxisZ * push;
+  return { overlap: minOverlap, nx: bestAxisX, nz: bestAxisZ, aLeftX, aLeftZ, bLeftX, bLeftZ };
+}
+
+/**
+ * 2D Oriented Bounding Box (SAT) rigid-body collision between two GT-Rs on XZ plane.
+ */
+export function resolveCarCollision(carA, carB) {
+  const sep = findSatSeparation(
+    carA.pos.x,
+    carA.pos.z,
+    carA.heading,
+    1.06,
+    2.45,
+    carB.pos.x,
+    carB.pos.z,
+    carB.heading,
+    1.02,
+    2.36
+  );
+  if (!sep) return 0;
+
+  const push = sep.overlap * 0.52;
+  carA.pos.x += sep.nx * push;
+  carA.pos.z += sep.nz * push;
+  carB.pos.x -= sep.nx * push;
+  carB.pos.z -= sep.nz * push;
 
   const rvx = carA.vel.x - carB.vel.x;
   const rvz = carA.vel.z - carB.vel.z;
-  const velAlongNormal = rvx * bestAxisX + rvz * bestAxisZ;
+  const velAlongNormal = rvx * sep.nx + rvz * sep.nz;
 
   let impactSpeed = 0;
   if (velAlongNormal < 0) {
@@ -638,19 +685,59 @@ export function resolveCarCollision(carA, carB) {
     const restitution = 0.42;
     const j = -(1 + restitution) * velAlongNormal * 0.5;
 
-    carA.vel.x += bestAxisX * j;
-    carA.vel.z += bestAxisZ * j;
-    carB.vel.x -= bestAxisX * j;
-    carB.vel.z -= bestAxisZ * j;
+    carA.vel.x += sep.nx * j;
+    carA.vel.z += sep.nz * j;
+    carB.vel.x -= sep.nx * j;
+    carB.vel.z -= sep.nz * j;
 
-    const crossA = (carB.pos.x - carA.pos.x) * bestAxisZ - (carB.pos.z - carA.pos.z) * bestAxisX;
+    const crossA = (carB.pos.x - carA.pos.x) * sep.nz - (carB.pos.z - carA.pos.z) * sep.nx;
     const yawKick = clamp(crossA * j * 0.045, -1.8, 1.8);
     carA.yawRate += yawKick;
     carB.yawRate -= yawKick;
 
     const jolt = clamp(impactSpeed * 0.008, 0, 0.075);
-    carA.rollRad += (bestAxisX * aLeftX + bestAxisZ * aLeftZ) * jolt;
-    carB.rollRad -= (bestAxisX * bLeftX + bestAxisZ * bLeftZ) * jolt;
+    carA.rollRad += (sep.nx * sep.aLeftX + sep.nz * sep.aLeftZ) * jolt;
+    carB.rollRad -= (sep.nx * sep.bLeftX + sep.nz * sep.bLeftZ) * jolt;
+  }
+
+  return impactSpeed;
+}
+
+/**
+ * 2D SAT rigid-body collision between a car and a static infinite-mass 3D monument OBB.
+ */
+export function resolveCarObstacleCollision(car, obs) {
+  const sep = findSatSeparation(
+    car.pos.x,
+    car.pos.z,
+    car.heading,
+    1.04,
+    2.42,
+    obs.x,
+    obs.z,
+    obs.heading,
+    obs.hx,
+    obs.hz
+  );
+  if (!sep) return 0;
+
+  car.pos.x += sep.nx * (sep.overlap + 0.01);
+  car.pos.z += sep.nz * (sep.overlap + 0.01);
+
+  const vn = car.vel.x * sep.nx + car.vel.z * sep.nz;
+  let impactSpeed = 0;
+  if (vn < 0) {
+    impactSpeed = -vn;
+    const restitution = 0.34;
+    const j = -(1 + restitution) * vn;
+    car.vel.x += sep.nx * j;
+    car.vel.z += sep.nz * j;
+    // Slight wall-scrape friction
+    car.vel.x *= 0.94;
+    car.vel.z *= 0.94;
+
+    const jolt = clamp(impactSpeed * 0.008, 0, 0.07);
+    car.rollRad += (sep.nx * sep.aLeftX + sep.nz * sep.aLeftZ) * jolt;
   }
 
   return impactSpeed;

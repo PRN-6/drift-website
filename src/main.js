@@ -8,9 +8,15 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 
 import "./styles.css";
 import { setupCarRig } from "./carRig.js";
-import { PlayerDriftPhysics, ChaseDriftAI, resolveCarCollision } from "./carPhysics.js";
+import {
+  PlayerDriftPhysics,
+  ChaseDriftAI,
+  resolveCarCollision,
+  resolveCarObstacleCollision,
+} from "./carPhysics.js";
 import { DriftSmokeSystem } from "./smokeSystem.js";
 import { SkidMarkSystem } from "./skidMarks.js";
+import { createPortfolioWorld } from "./portfolioWorld.js";
 
 /**
  * Procedural HDR Automotive Studio Cyclorama Environment for crisp car paint clearcoat reflections,
@@ -205,10 +211,10 @@ async function init() {
   sunLight.shadow.mapSize.set(2048, 2048);
   sunLight.shadow.camera.near = 2;
   sunLight.shadow.camera.far = 120;
-  sunLight.shadow.camera.left = -26;
-  sunLight.shadow.camera.right = 26;
-  sunLight.shadow.camera.top = 26;
-  sunLight.shadow.camera.bottom = -26;
+  sunLight.shadow.camera.left = -30;
+  sunLight.shadow.camera.right = 30;
+  sunLight.shadow.camera.top = 30;
+  sunLight.shadow.camera.bottom = -30;
   sunLight.shadow.bias = -0.00035;
   sunLight.shadow.normalBias = 0.018;
   scene.add(sunLight);
@@ -245,9 +251,10 @@ async function init() {
   grid.material.opacity = 0.62;
   scene.add(grid);
 
-  // Tire skid marks + single-draw-call volumetric shader drift smoke
+  // Tire skid marks, volumetric shader drift smoke, and 3D Portfolio Landmarks
   const skidMarks = new SkidMarkSystem(scene, 2800);
   const smokeSystem = new DriftSmokeSystem(scene, 520);
+  const portfolioWorld = createPortfolioWorld(scene);
 
   // Load both GT-R 3D models
   loaderStatus.textContent = "Loading 2017 LB-Works GT-R R35 & 2011 GT-R GT1 #22...";
@@ -383,6 +390,10 @@ async function init() {
   const telSpeed = document.getElementById("tel-speed");
   const telSlip = document.getElementById("tel-slip");
   const driftBadge = document.getElementById("drift-badge");
+  const zonePill = document.getElementById("zone-pill");
+  const zoneCode = document.getElementById("zone-code");
+  const zoneName = document.getElementById("zone-name");
+  const zoneDist = document.getElementById("zone-dist");
 
   const camDesiredPos = new THREE.Vector3();
   const camDesiredLook = new THREE.Vector3();
@@ -406,8 +417,12 @@ async function init() {
 
     const input = getInput();
     playerPhysics.update(dt, input);
-    chaseAI.update(dt, playerPhysics);
-    const impact = resolveCarCollision(playerPhysics, chaseAI);
+    chaseAI.update(dt, playerPhysics, portfolioWorld.obstacles);
+    let impact = resolveCarCollision(playerPhysics, chaseAI);
+    for (const obs of portfolioWorld.obstacles) {
+      impact = Math.max(impact, resolveCarObstacleCollision(playerPhysics, obs));
+      resolveCarObstacleCollision(chaseAI, obs);
+    }
     if (impact > 1.2) {
       camShake = Math.min(0.42, camShake + impact * 0.018);
     }
@@ -509,6 +524,17 @@ async function init() {
       ? "DONUT SHOW"
       : "READY";
     driftBadge.classList.toggle("drifting", playerPhysics.isDrifting || chaseAI.isDrifting);
+
+    const prox = portfolioWorld.evaluateProximity(playerPhysics.pos);
+    if (zonePill) {
+      const targetZone = prox.activeZone || prox.nearest;
+      zonePill.classList.toggle("at-zone", Boolean(prox.activeZone));
+      if (zoneCode) zoneCode.textContent = `ZONE ${targetZone.code}`;
+      if (zoneName) zoneName.textContent = targetZone.title;
+      if (zoneDist) {
+        zoneDist.textContent = prox.activeZone ? "AT LANDMARK" : `${prox.distToNearest} m ahead`;
+      }
+    }
 
     composer.render();
   }

@@ -260,6 +260,58 @@ body {
   color: var(--accent);
 }
 
+.zone-pill {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 15px;
+  border-radius: 12px;
+  transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+
+.zone-code {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--text);
+}
+
+.zone-name {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+.zone-dist {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.zone-pill.at-zone {
+  background: #0b0e14;
+  border-color: #0b0e14;
+}
+
+.zone-pill.at-zone .zone-code {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.zone-pill.at-zone .zone-name {
+  color: #ffffff;
+}
+
+.zone-pill.at-zone .zone-dist {
+  color: #94a3b8;
+}
+
 .keys-hint {
   display: flex;
   align-items: center;
