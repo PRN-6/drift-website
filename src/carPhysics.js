@@ -438,7 +438,8 @@ export class ChaseDriftAI {
     return { danger, evadeX, evadeZ, closingSpeed, dist, predDist, speedCap };
   }
 
-  _evalFrontCurve(u, curveType, player) {
+  _evalFrontCurve(u, curveType, player, obstacles = []) {
+    const orbitOrigin = getSafeOrbitCenter(player.pos, obstacles);
     const pFwdX = Math.sin(player.heading);
     const pFwdZ = Math.cos(player.heading);
     const pLeftX = Math.cos(player.heading);
@@ -457,8 +458,8 @@ export class ChaseDriftAI {
     }
 
     return {
-      x: player.pos.x + pLeftX * lat + pFwdX * fwd,
-      z: player.pos.z + pLeftZ * lat + pFwdZ * fwd,
+      x: orbitOrigin.x + pLeftX * lat + pFwdX * fwd,
+      z: orbitOrigin.z + pLeftZ * lat + pFwdZ * fwd,
     };
   }
 
@@ -497,7 +498,7 @@ export class ChaseDriftAI {
     let bestU = this._curveU;
     for (let i = 0; i <= 14; i++) {
       const u = this._curveU - 0.15 + (i / 14) * 1.05;
-      const pt = this._evalFrontCurve(u, curveType, player);
+      const pt = this._evalFrontCurve(u, curveType, player, obstacles);
       const d = Math.hypot(pt.x - this.pos.x, pt.z - this.pos.z);
       if (d < bestDist) {
         bestDist = d;
@@ -507,7 +508,7 @@ export class ChaseDriftAI {
     this._curveU = bestU % (Math.PI * 2);
     if (this._curveU < 0) this._curveU += Math.PI * 2;
 
-    const lookPt = this._evalFrontCurve(this._curveU + 0.48, curveType, player);
+    const lookPt = this._evalFrontCurve(this._curveU + 0.48, curveType, player, obstacles);
     let dx = lookPt.x - this.pos.x;
     let dz = lookPt.z - this.pos.z;
 
@@ -569,8 +570,9 @@ export class ChaseDriftAI {
   }
 
   _updateDonutDrift(dt, player, obstacles = []) {
-    const relX = this.pos.x - player.pos.x;
-    const relZ = this.pos.z - player.pos.z;
+    const orbitOrigin = getSafeOrbitCenter(player.pos, obstacles);
+    const relX = this.pos.x - orbitOrigin.x;
+    const relZ = this.pos.z - orbitOrigin.z;
     const dist = Math.hypot(relX, relZ);
 
     const urX = dist > 0.2 ? relX / dist : 0;
@@ -878,6 +880,8 @@ export class ChaseDriftAI {
   }
 }
 
+const _orbitCenter = new THREE.Vector3();
+
 function computeObstacleRepulsion(pos, obstacles) {
   let rx = 0;
   let rz = 0;
@@ -898,15 +902,45 @@ function computeObstacleRepulsion(pos, obstacles) {
     const offL = lx - cx;
     const offF = lz - cz;
     const d = Math.hypot(offL, offF);
-    if (d > 0.001 && d < 4.2) {
-      const w = smoothstep(4.2, 1.0, d);
-      const wx = (offL / d) * leftX + (offF / d) * fwdX;
-      const wz = (offL / d) * leftZ + (offF / d) * fwdZ;
+    const reach = obs.aiKeepOut ? 6.8 : 4.2;
+    if (d < reach) {
+      let wx;
+      let wz;
+      if (d > 0.001) {
+        wx = (offL / d) * leftX + (offF / d) * fwdX;
+        wz = (offL / d) * leftZ + (offF / d) * fwdZ;
+      } else {
+        wx = fwdX;
+        wz = fwdZ;
+      }
+      const w = smoothstep(reach, 0.8, d) * (obs.aiKeepOut ? 2.4 : 1.0);
       rx += wx * w;
       rz += wz * w;
     }
   }
   return { x: rx, z: rz };
+}
+
+function getSafeOrbitCenter(playerPos, obstacles) {
+  _orbitCenter.copy(playerPos);
+  for (const obs of obstacles) {
+    if (obs.active === false || !obs.aiKeepOut) continue;
+    const fwdX = Math.sin(obs.heading);
+    const fwdZ = Math.cos(obs.heading);
+    const leftX = Math.cos(obs.heading);
+    const leftZ = -Math.sin(obs.heading);
+    const dx = playerPos.x - obs.x;
+    const dz = playerPos.z - obs.z;
+    const lx = dx * leftX + dz * leftZ;
+    const lz = dx * fwdX + dz * fwdZ;
+    if (Math.abs(lx) < obs.hx + 10.5 && lz > -(obs.hz + 9.0) && lz < obs.hz + 14.5) {
+      const targetLz = obs.hz + 15.2;
+      const shiftFwd = targetLz - lz;
+      _orbitCenter.x += fwdX * shiftFwd;
+      _orbitCenter.z += fwdZ * shiftFwd;
+    }
+  }
+  return _orbitCenter;
 }
 
 function findSatSeparation(ax, az, aHeading, aHx, aHz, bx, bz, bHeading, bHx, bHz) {
@@ -1007,7 +1041,7 @@ export function resolveCarCollision(carA, carB) {
  * 2D SAT rigid-body collision between a car and a static infinite-mass 3D monument OBB.
  */
 export function resolveCarObstacleCollision(car, obs) {
-  if (obs.active === false) return 0;
+  if (obs.active === false || obs.aiKeepOut) return 0;
   const sep = findSatSeparation(
     car.pos.x,
     car.pos.z,
