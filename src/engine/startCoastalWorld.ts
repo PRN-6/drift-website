@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { MapControls } from "three/examples/jsm/controls/MapControls.js";
 import { addCoastalTerrain } from "./coastalTerrain.ts";
 import { addCoastalDetails, addCoastalGroves } from "./coastalGroves.ts";
-
+import { createCoastalNameLetters } from "./coastalNameLetters.ts";
+import { createCoastalSocialsPlaza, type CoastalSocialActive } from "./coastalSocialsPlaza.ts";
+import { createCoastalHeroGarden } from "./coastalHeroGarden.ts";
 import { createCoastalDriver } from "./coastalDriver.ts";
 import type { InputState } from "../types/arena.ts";
 
@@ -11,7 +13,11 @@ const bindings: Record<string, keyof InputState> = {
   KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", Space: "handbrake",
 };
 
-export function startCoastalWorld(canvas: HTMLCanvasElement, onInput: (input: InputState) => void) {
+export function startCoastalWorld(
+  canvas: HTMLCanvasElement,
+  onInput: (input: InputState) => void,
+  onSocialChange?: (social: CoastalSocialActive | null) => void
+) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
   renderer.shadowMap.enabled = true;
@@ -46,15 +52,42 @@ export function startCoastalWorld(canvas: HTMLCanvasElement, onInput: (input: In
   scene.add(sun, sun.target);
   const time = { value: 0 };
   const terrainField = addCoastalTerrain(scene, time);
-  addCoastalDetails(scene);
   const groves = addCoastalGroves(scene, time);
-  const driver = createCoastalDriver(scene, groves.obstacles, renderer);
+  addCoastalDetails(scene, groves.obstacles);
+  const nameLetters = createCoastalNameLetters(scene);
+  const socialsPlaza = createCoastalSocialsPlaza(scene, groves.obstacles);
+  const heroGarden = createCoastalHeroGarden(scene, groves.obstacles, time);
+  let activeSocial: CoastalSocialActive | null = null;
+  let dynamicMoved = false;
+  let dynamicWasActive = false;
+  let lastDynamicShadowMs = 0;
+  const driver = createCoastalDriver(scene, groves.obstacles, renderer, {
+    stepDynamic(dt, car) {
+      const propImpact = groves.stepDynamic(dt, car);
+      const letterStep = nameLetters.step(dt, car);
+      if (propImpact > 0.05 || letterStep.dirtyShadows) dynamicMoved = true;
+      return Math.max(propImpact, letterStep.impact);
+    },
+    resetDynamic() {
+      groves.resetDynamic();
+      nameLetters.reset();
+      dynamicMoved = false;
+      dynamicWasActive = false;
+      renderer.shadowMap.needsUpdate = true;
+    },
+  });
+  let camShake = 0;
   const target = new THREE.Vector3();
   function follow(blend: number) {
     target.copy(driver.position);
     target.y += 0.48;
     controls.target.lerp(target, blend);
     camera.position.copy(controls.target).add(offset);
+    if (camShake > 0.003) {
+      camera.position.x += (Math.random() - 0.5) * camShake;
+      camera.position.y += (Math.random() - 0.5) * camShake * 0.6;
+      camera.position.z += (Math.random() - 0.5) * camShake;
+    }
     controls.update();
   }
   function reset() {
@@ -83,6 +116,10 @@ export function startCoastalWorld(canvas: HTMLCanvasElement, onInput: (input: In
     if (down && (event.metaKey || event.ctrlKey || event.altKey)) return;
     if (down && event.code === "Space" && event.target instanceof HTMLButtonElement) return;
     if (event.code === "KeyR" && down && !event.repeat) reset();
+    if ((event.code === "Enter" || event.code === "KeyE") && down && !event.repeat && activeSocial) {
+      window.open(activeSocial.href, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (!bindings[event.code]) return;
     event.preventDefault();
     setPressed(event.code, down);
@@ -115,7 +152,11 @@ export function startCoastalWorld(canvas: HTMLCanvasElement, onInput: (input: In
     const dt = lastFrame ? Math.min(0.075, (ms - lastFrame) / 1000) : 0;
     lastFrame = ms;
     if (!motion.matches) time.value = ms * 0.001;
-    const respawned = driver.update(dt, input);
+    const { respawned, impact } = driver.update(dt, input);
+    if (impact > 1.2) {
+      camShake = Math.max(camShake, Math.min(0.45, impact * 0.036));
+    }
+    camShake *= Math.exp(-14 * dt);
     follow(respawned ? 1 : -Math.expm1(-12 * dt));
     // Move the cached shadow coverage in blocks as the car explores the island.
     const sx = Math.round(driver.position.x / 24) * 24, sz = Math.round(driver.position.z / 24) * 24;
@@ -123,6 +164,21 @@ export function startCoastalWorld(canvas: HTMLCanvasElement, onInput: (input: In
       sun.target.position.set(sx, 0, sz);
       sun.position.set(sx + 22, 36, sz + 18);
       renderer.shadowMap.needsUpdate = true;
+    } else if (dynamicMoved) {
+      dynamicWasActive = true;
+      if (ms - lastDynamicShadowMs > 180) {
+        renderer.shadowMap.needsUpdate = true;
+        lastDynamicShadowMs = ms;
+      }
+    } else if (dynamicWasActive) {
+      dynamicWasActive = false;
+      renderer.shadowMap.needsUpdate = true;
+    }
+    dynamicMoved = false;
+    const nextSocial = socialsPlaza.step(time.value, driver.position.x, driver.position.z);
+    if ((nextSocial?.id ?? null) !== (activeSocial?.id ?? null)) {
+      activeSocial = nextSocial;
+      onSocialChange?.(activeSocial);
     }
     renderer.render(scene,camera);
   });
@@ -140,6 +196,9 @@ export function startCoastalWorld(canvas: HTMLCanvasElement, onInput: (input: In
       document.removeEventListener("visibilitychange", visibility);
       controls.dispose();
       driver.dispose();
+      nameLetters.dispose();
+      socialsPlaza.dispose();
+      heroGarden.dispose();
       groves.dispose();
       terrainField.dispose();
       const geometries = new Set<THREE.BufferGeometry>();

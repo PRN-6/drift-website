@@ -1348,14 +1348,19 @@ export function resolveCarCollision(carA: SimCar, carB: SimCar): number {
 /**
  * 2D SAT rigid-body collision between a car and a static infinite-mass 3D monument OBB.
  */
-export function resolveCarObstacleCollision(car: SimCar, obs: ObstacleOBB): number {
+export function resolveCarObstacleCollision(
+  car: SimCar,
+  obs: ObstacleOBB,
+  carHx = 1.04,
+  carHz = 2.42
+): number {
   if (obs.active === false || obs.aiKeepOut || obs.isRampAvoid) return 0;
   const sep = findSatSeparation(
     car.pos.x,
     car.pos.z,
     car.heading,
-    1.04,
-    2.42,
+    carHx,
+    carHz,
     obs.x,
     obs.z,
     obs.heading,
@@ -1385,10 +1390,15 @@ export function resolveCarObstacleCollision(car: SimCar, obs: ObstacleOBB): numb
   return impactSpeed;
 }
 
-function resolveCarLetterCollision(car: SimCar, letter: DynamicLetterBody): number {
-  if (car.pos.y > 0.95) return 0;
-  const carHx = car instanceof ChaseDriftAI ? 1.02 : 1.06;
-  const carHz = car instanceof ChaseDriftAI ? 2.36 : 2.45;
+function resolveCarLetterCollision(
+  car: SimCar,
+  letter: DynamicLetterBody,
+  playerHx = 1.06,
+  playerHz = 2.45
+): number {
+  if (car.pos.y - letter.pos.y > 0.95) return 0;
+  const carHx = car instanceof ChaseDriftAI ? 1.02 : playerHx;
+  const carHz = car instanceof ChaseDriftAI ? 2.36 : playerHz;
   const dx = car.pos.x - letter.pos.x;
   const dz = car.pos.z - letter.pos.z;
   const maxReach = carHz + carHx + letter.hx + letter.hz;
@@ -1501,9 +1511,12 @@ const _activeLetters: DynamicLetterBody[] = [];
 export function stepDynamicLetters(
   dt: number,
   letters: DynamicLetterBody[],
-  cars: SimCar[]
-): { playerImpact: number } {
-  if (!letters || letters.length === 0) return { playerImpact: 0 };
+  cars: SimCar[],
+  groundY?: (x: number, z: number) => number,
+  playerHx?: number,
+  playerHz?: number
+): { playerImpact: number; moved: boolean } {
+  if (!letters || letters.length === 0) return { playerImpact: 0, moved: false };
 
   let playerImpact = 0;
 
@@ -1516,7 +1529,7 @@ export function stepDynamicLetters(
       const dx = cx - letter.pos.x;
       const dz = cz - letter.pos.z;
       if (dx * dx + dz * dz > 22.0) continue;
-      const imp = resolveCarLetterCollision(car, letter);
+      const imp = resolveCarLetterCollision(car, letter, playerHx, playerHz);
       if (isPlayer && imp > playerImpact) {
         playerImpact = imp;
       }
@@ -1538,7 +1551,7 @@ export function stepDynamicLetters(
     }
   }
 
-  if (_activeLetters.length === 0) return { playerImpact };
+  if (_activeLetters.length === 0) return { playerImpact, moved: false };
 
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < _activeLetters.length; i++) {
@@ -1580,13 +1593,15 @@ export function stepDynamicLetters(
       b.tiltVelZ = 0;
     }
 
+    const baseY = groundY ? groundY(b.pos.x, b.pos.z) - 0.015 : 0;
     const liftY = Math.min(0.22, (Math.abs(b.tiltX) + Math.abs(b.tiltZ)) * 0.25);
+    b.pos.y = baseY + liftY;
     if (b.mesh) {
-      b.mesh.position.set(b.pos.x, liftY, b.pos.z);
+      b.mesh.position.set(b.pos.x, b.pos.y, b.pos.z);
       b.mesh.rotation.set(b.tiltX, b.heading, b.tiltZ);
       b.mesh.updateMatrix();
     }
   }
 
-  return { playerImpact };
+  return { playerImpact, moved: true };
 }

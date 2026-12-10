@@ -3,7 +3,7 @@ import { makeDeterministicRng } from "./folioCanopy.ts";
 
 import { nearCoastalProp } from "./coastalPropSites.ts";
 
-import { bankDistance, coast, groundHeight, meadow, trailDistance } from "./coastalLayout.ts";
+import { bankDistance, coast, COASTAL_MUD_BOGS, groundHeight, meadow, mudBogAt, trailDistance } from "./coastalLayout.ts";
 
 const smooth = THREE.MathUtils.smoothstep;
 export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
@@ -66,6 +66,7 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
   field.minFilter = field.magFilter = THREE.LinearFilter;
   const grass = createGrassTile(tile, field, width, depth, time);
   const clay = new THREE.Color("#eb9a5c"), beach = new THREE.Color("#ffd089"), rallySand = new THREE.Color("#f5bf70");
+  const mud = new THREE.Color("#4e331f"), deepMud = new THREE.Color("#26170c");
   const moss = new THREE.Color("#ad9d49"), color = new THREE.Color();
 
   // World-space vertices share exact samples along tile seams. Each tile can be culled independently.
@@ -80,13 +81,18 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
     for (let i = 0; i < points.count; i++) {
       const x = points.getX(i), z = points.getZ(i);
       const bank = bankDistance(x, z), trail = trailDistance(x, z);
+      const bog = mudBogAt(x, z);
       const vegetation = meadow(x, z, bank, trail);
       const y = groundHeight(x, z, bank, vegetation);
       points.setY(i, y);
       banks[i] = bank;
       const roadSand = (1 - smooth(trail, -0.2, 1.35)) * smooth(bank, 0.9, 3.8);
-      paving[i] = Math.max(roadSand, 1 - vegetation);
+      paving[i] = Math.max(roadSand, 1 - vegetation) * (1 - bog.mudMask * 0.85);
       color.copy(beach).lerp(clay, smooth(bank, -0.3, 3.3)).lerp(rallySand, roadSand * 0.85).lerp(moss, vegetation * 0.88);
+      if (bog.mudMask > 0) {
+        const rutRipple = 0.86 + 0.14 * Math.sin(x * 3.1 + z * 2.4);
+        color.lerp(mud, bog.mudMask * 0.93 * rutRipple).lerp(deepMud, bog.wetZone * 0.62);
+      }
       color.multiplyScalar(0.98 + 0.035 * Math.sin(x * 0.65) * Math.cos(z * 0.83)).toArray(colors, i * 3);
       const texX = col * divisions + i % (divisions + 1);
       const texZ = row * divisions + Math.floor(i / (divisions + 1));
@@ -122,7 +128,74 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
     }
   }
   field.needsUpdate = true;
+  addMudPuddlePools(scene, time);
   return field;
+}
+
+function addMudPuddlePools(scene: THREE.Scene, time: { value: number }) {
+  for (const bog of COASTAL_MUD_BOGS) {
+    const span = (bog.halfLen + 2.2) * 2;
+    const geo = new THREE.PlaneGeometry(span, span, 1, 1);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uTime: time,
+        uCenter: { value: new THREE.Vector2(bog.x, bog.z) },
+        uRadius: { value: new THREE.Vector2(bog.halfLen, bog.halfWidth) },
+        uAngle: { value: bog.angle },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vWorldXZ;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldXZ = wp.xz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec2 uCenter;
+        uniform vec2 uRadius;
+        uniform float uAngle;
+        varying vec2 vWorldXZ;
+
+        void main() {
+          vec2 dXZ = vWorldXZ - uCenter;
+          float c = cos(uAngle), s = sin(uAngle);
+          vec2 local = vec2(dXZ.x * c + dXZ.y * s, -dXZ.x * s + dXZ.y * c);
+          float wobble = 0.11 * sin(vWorldXZ.x * 0.9 + vWorldXZ.y * 0.7) + 0.07 * cos(vWorldXZ.x * 1.6 - vWorldXZ.y * 1.3);
+          float r = length(local / uRadius) + wobble;
+          if (r > 0.78) discard;
+
+          float depth = 1.0 - smoothstep(0.16, 0.76, r);
+          float tide = uTime;
+          float ripple = sin(vWorldXZ.x * 2.1 + vWorldXZ.y * 0.66 + tide * 0.7);
+          float band = sin(vWorldXZ.y * 9.0 + sin(vWorldXZ.x * 1.4) + tide * 0.85);
+          float bandMask = sin(vWorldXZ.x * 2.3 + vWorldXZ.y * 0.9) * cos(vWorldXZ.y * 2.7 - tide * 0.45);
+          float glint = smoothstep(0.92, 1.0, band) * smoothstep(0.42, 0.88, bandMask);
+          float edgeLine = abs(r - 0.64 - 0.025 * sin(vWorldXZ.x * 1.4 + tide * 1.1));
+          float waterRim = (1.0 - smoothstep(0.008, 0.032, edgeLine)) * smoothstep(-0.35, 0.4, sin(vWorldXZ.x * 1.2 - tide * 0.7));
+
+          vec3 shallowMud = vec3(0.42, 0.29, 0.17);
+          vec3 deepMud = vec3(0.18, 0.14, 0.10);
+          vec3 skySheen = vec3(0.44, 0.56, 0.58);
+          vec3 col = mix(shallowMud, deepMud, smoothstep(0.08, 0.72, depth));
+          col = mix(col, skySheen, 0.22 * smoothstep(0.15, 0.75, depth) + 0.08 * (0.5 + 0.5 * ripple));
+          col = mix(col, vec3(0.78, 0.74, 0.60), waterRim * 0.55);
+          col += vec3(0.32, 0.36, 0.34) * glint * smoothstep(0.12, 0.45, depth);
+
+          float alpha = smoothstep(0.76, 0.56, r) * mix(0.44, 0.84, smoothstep(0.0, 0.62, depth));
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    const pool = new THREE.Mesh(geo, mat);
+    pool.position.set(bog.x, bog.waterY + 0.005, bog.z);
+    pool.name = "MudPuddlePool";
+    scene.add(pool);
+  }
 }
 
 function createGrassTile(tile: number, field: THREE.DataTexture, width: number, depth: number, time: { value: number }) {

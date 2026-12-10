@@ -4,11 +4,18 @@ import type { CarRig, CarTelemetry, InputState, ObstacleOBB } from "../types/are
 import { PlayerDriftPhysics, resolveCarObstacleCollision } from "./carPhysics.ts";
 import { createStudioEnvironment } from "./createStudioEnvironment.ts";
 import { setupCarRig } from "./carRig.ts";
-import { bankDistance, coast, groundHeight, meadow, trailDistance } from "./coastalLayout.ts";
+import { bankDistance, coast, groundHeight, meadow, mudBogAt, trailDistance } from "./coastalLayout.ts";
 import { SkidMarkSystem } from "./skidMarks.ts";
 import { DriftSmokeSystem } from "./smokeSystem.ts";
 
 const spawn = { x: 0.2, z: -3.7, heading: 1.43 };
+
+/** Keep deep lagoon & ocean beds wadeable so the rally cab remains visible above the water surface. */
+function surfaceElevation(x: number, z: number): number {
+  const h = groundHeight(x, z);
+  if (h >= -0.78) return h;
+  return Math.max(-0.92, -0.78 - (-0.78 - h) * 0.14);
+}
 
 function releaseCarModel(root: THREE.Object3D) {
   const textures = new Set<THREE.Texture>();
@@ -27,7 +34,17 @@ function releaseCarModel(root: THREE.Object3D) {
   for (const geometry of geometries) geometry.dispose();
 }
 
-export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[], renderer: THREE.WebGLRenderer) {
+export interface CoastalDynamicProps {
+  stepDynamic: (dt: number, car: PlayerDriftPhysics) => number;
+  resetDynamic: () => void;
+}
+
+export function createCoastalDriver(
+  scene: THREE.Scene,
+  obstacles: ObstacleOBB[],
+  renderer: THREE.WebGLRenderer,
+  dynamicProps?: CoastalDynamicProps
+) {
   const car = new PlayerDriftPhysics();
   const skids = new SkidMarkSystem(scene, 1800, groundHeight, 0x8d5730);
   const smoke = new DriftSmokeSystem(scene, 720, {
@@ -35,7 +52,21 @@ export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[]
     sunColor: 0xf0bc79,
     shadowColor: 0x985e34,
   });
+  const waterSplash = new DriftSmokeSystem(scene, 260, {
+    groundHeight: () => 0.04,
+    sunColor: 0xf4fcff,
+    shadowColor: 0x76b8c4,
+  });
+  const mudSplash = new DriftSmokeSystem(scene, 200, {
+    groundHeight,
+    sunColor: 0x7c5634,
+    shadowColor: 0x382312,
+  });
   const cars: [CarRig, CarTelemetry][] = [];
+  const splashCars: [CarRig, CarTelemetry][] = [];
+  const mudCars: [CarRig, CarTelemetry][] = [];
+  const splashTel: CarTelemetry = { ...car.toTelemetry(), smoke: 0 };
+  const mudTel: CarTelemetry = { ...car.toTelemetry(), smoke: 0 };
   const up = new THREE.Vector3(0, 1, 0);
   const normal = new THREE.Vector3();
   const tilt = new THREE.Quaternion();
@@ -44,15 +75,19 @@ export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[]
   let rig: CarRig | undefined;
   let tireDirt = 0;
   let bodyDirt = 0;
+  let elapsed = 0;
 
-  function reset() {
+  function reset(resetProps = true) {
     car.reset(spawn.x, spawn.z, spawn.heading);
     car.pos.y = groundHeight(spawn.x, spawn.z);
     tireDirt = 0;
     bodyDirt = 0;
     rig?.setDirt?.(0, 0);
+    if (resetProps) dynamicProps?.resetDynamic();
     skids.clear();
     smoke.clear();
+    waterSplash.clear();
+    mudSplash.clear();
   }
   reset();
 
@@ -77,25 +112,50 @@ export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[]
     const initial = car.toTelemetry();
     rig.applyTelemetry(initial);
     cars.push([rig, initial]);
+    splashCars.push([rig, splashTel]);
+    mudCars.push([rig, mudTel]);
     scene.add(rig.root);
   });
 
-  function update(dt: number, input: InputState) {
-    if (!rig) return false;
-    let respawned = false;
+  function update(dt: number, input: InputState): { respawned: boolean; impact: number } {
+    if (!rig) return { respawned: false, impact: 0 };
+    elapsed += dt;
+    let maxImpact = 0;
     const steps = Math.ceil(dt * 90);
+    const stepDt = dt / steps;
+    const maxX = coast.halfWidth - 8;
+    const maxZ = coast.halfDepth - 8;
     for (let i = 0; i < steps; i++) {
-      car.update(dt / steps, input);
+      car.update(stepDt, input);
+      const bankStep = bankDistance(car.pos.x, car.pos.z);
+      if (bankStep < 0) {
+        const submerge = THREE.MathUtils.clamp(-bankStep / 1.4, 0, 1);
+        const waterDrag = Math.exp(-submerge * (0.95 + 0.08 * car.vel.length()) * stepDt);
+        car.vel.multiplyScalar(waterDrag);
+      } else {
+        const mudStep = mudBogAt(car.pos.x, car.pos.z);
+        if (mudStep.mudMask > 0.1) {
+          const dragCoeff = mudStep.wetZone * 1.15 + mudStep.mudMask * 0.48 + 0.045 * car.vel.length() * mudStep.mudMask;
+          car.vel.multiplyScalar(Math.exp(-dragCoeff * stepDt));
+        }
+      }
+      if (dynamicProps) {
+        maxImpact = Math.max(maxImpact, dynamicProps.stepDynamic(stepDt, car));
+      }
       for (const obstacle of obstacles) {
         const reach = 2.7 + Math.hypot(obstacle.hx, obstacle.hz);
         if (Math.abs(car.pos.x - obstacle.x) < reach && Math.abs(car.pos.z - obstacle.z) < reach) {
-          resolveCarObstacleCollision(car, obstacle);
+          maxImpact = Math.max(maxImpact, resolveCarObstacleCollision(car, obstacle, 0.88, 2.34));
         }
       }
-      if (bankDistance(car.pos.x, car.pos.z) < -1 || Math.abs(car.pos.x) > coast.halfWidth || Math.abs(car.pos.z) > coast.halfDepth) {
-        reset();
-        respawned = true;
-        break;
+      // Keep the truck inside the rendered ocean border without ever restarting/respawning.
+      if (Math.abs(car.pos.x) > maxX) {
+        car.pos.x = Math.sign(car.pos.x) * maxX;
+        if (car.pos.x * car.vel.x > 0) car.vel.x *= -0.25;
+      }
+      if (Math.abs(car.pos.z) > maxZ) {
+        car.pos.z = Math.sign(car.pos.z) * maxZ;
+        if (car.pos.z * car.vel.z > 0) car.vel.z *= -0.25;
       }
     }
 
@@ -104,42 +164,65 @@ export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[]
     const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
     const wheelbase = 2.86, track = 1.6;
     const height = (along: number, across: number) =>
-      groundHeight(x + fx * along + fz * across, z + fz * along - fx * across);
+      surfaceElevation(x + fx * along + fz * across, z + fz * along - fx * across);
     const fl = height(wheelbase / 2, track / 2), fr = height(wheelbase / 2, -track / 2);
     const rl = height(-wheelbase / 2, track / 2), rr = height(-wheelbase / 2, -track / 2);
+    const baseY = (fl + fr + rl + rr) / 4;
+    const wetDepth = Math.max(0, -baseY);
+    const wetFactor = THREE.MathUtils.clamp((wetDepth - 0.02) / 0.32, 0, 1);
+    const waveBob = wetFactor > 0 ? Math.sin(elapsed * 2.6 + x * 0.25) * 0.032 * wetFactor : 0;
     const forwardSlope = (fl + fr - rl - rr) / (2 * wheelbase);
     const sideSlope = (fl + rl - fr - rr) / (2 * track);
     normal.set(-fx * forwardSlope - fz * sideSlope, 1, -fz * forwardSlope + fx * sideSlope).normalize();
-    car.pos.y = (fl + fr + rl + rr) / 4;
+    car.pos.y = baseY + waveBob;
     const telemetry = car.toTelemetry();
     const bank = bankDistance(x, z);
     const trail = trailDistance(x, z);
+    const bog = mudBogAt(x, z);
+    const dryBlend = (1 - THREE.MathUtils.clamp(wetFactor * 1.45, 0, 1)) * (1 - bog.mudMask * 0.9);
     const roadOrSand = Math.max(
       THREE.MathUtils.clamp(1 - meadow(x, z, bank, trail) * 0.85, 0, 1),
       THREE.MathUtils.clamp((1.4 - trail) * 0.7, 0, 1)
-    );
+    ) * dryBlend;
     const moveSpeed = car.vel.length();
     const distMoved = moveSpeed * dt;
     // Stay completely clean while parked or moving slowly (< ~34 km/h); kick up brown rally sand only at speed
     const moveRoost = roadOrSand * THREE.MathUtils.smoothstep(moveSpeed, 9.5, 20.0) * 0.98;
-    const driftDust = (moveSpeed >= 7.5 || input.handbrake) ? telemetry.smoke : 0;
-    telemetry.smoke = Math.min(1, Math.max(driftDust, moveRoost));
-    if (distMoved > 0.002) {
-      // Tire treads pick up sand/dirt immediately as the wheels roll across the sand trail & meadow
-      tireDirt = Math.min(1, tireDirt + distMoved * (0.006 + 0.019 * roadOrSand));
+    const driftDust = (moveSpeed >= 7.5 || input.handbrake) ? telemetry.smoke * dryBlend : 0;
+    const crashDust = maxImpact > 2.2 ? Math.min(0.85, maxImpact * 0.08) * dryBlend : 0;
+    telemetry.smoke = Math.min(1, Math.max(driftDust, moveRoost, crashDust));
+    const splashIntensity = wetFactor * THREE.MathUtils.smoothstep(moveSpeed, 2.2, 13.5) * 0.52;
+    Object.assign(splashTel, telemetry);
+    splashTel.smoke = splashIntensity;
+    const mudRoostIntensity = Math.max(bog.wetZone, bog.mudMask * 0.65) * THREE.MathUtils.smoothstep(moveSpeed, 1.8, 12.5) * 0.78;
+    Object.assign(mudTel, telemetry);
+    mudTel.smoke = mudRoostIntensity;
+
+    if (wetFactor > 0.1) {
+      // Splashing through clean lagoon water washes accumulated sand & mud off tires and bodywork
+      tireDirt = Math.max(0, tireDirt - distMoved * (0.045 + 0.06 * wetFactor) - wetFactor * 0.14 * dt);
+      bodyDirt = Math.max(0, bodyDirt - distMoved * (0.016 + 0.03 * wetFactor) - wetFactor * 0.05 * dt);
+      rig.setDirt?.(tireDirt, bodyDirt);
+    } else if (distMoved > 0.002) {
+      const mudBoost = bog.mudMask > 0.1 ? 1 + bog.mudMask * 4.5 + bog.wetZone * 3.0 : 1;
+      // Tire treads pick up sand/dirt (and coat heavily inside watery mud bogs)
+      tireDirt = Math.min(1, tireDirt + distMoved * (0.006 + 0.019 * roadOrSand + 0.095 * bog.mudMask));
       // Chassis & wheel arches accumulate mud splatters & sand dust over distance, speed, and drifting
       const speedKick = THREE.MathUtils.smoothstep(moveSpeed, 2.5, 18.0);
-      const driftKick = telemetry.smoke * 0.85;
-      bodyDirt = Math.min(1, bodyDirt + distMoved * (0.0028 + 0.0052 * speedKick + 0.0075 * driftKick) * (0.45 + 0.55 * roadOrSand));
+      const driftKick = Math.max(telemetry.smoke, bog.mudMask * 0.9) * 0.85;
+      bodyDirt = Math.min(1, bodyDirt + distMoved * (0.0028 + 0.0052 * speedKick + 0.0075 * driftKick) * (0.45 + 0.55 * roadOrSand + bog.mudMask * 0.6) * mudBoost);
       rig.setDirt?.(tireDirt, bodyDirt);
     }
-    const rutIntensity = Math.max(driftDust * 0.85, moveRoost * 0.65);
+    const mudRut = bog.mudMask > 0.2 && bog.wetZone < 0.72 ? bog.mudMask * 0.92 : 0;
+    const rutIntensity = wetFactor > 0.25 ? 0 : Math.max(driftDust * 0.85, moveRoost * 0.65, mudRut);
     tilt.setFromUnitVectors(up, normal);
     pose.setFromAxisAngle(up, car.heading).premultiply(tilt).toArray(telemetry.quat);
     rig.applyTelemetry(telemetry, dt);
     skids.recordCar(rig, rutIntensity, telemetry.braking);
     smoke.update(dt, cars);
-    return respawned;
+    waterSplash.update(dt, splashCars);
+    mudSplash.update(dt, mudCars);
+    return { respawned: false, impact: maxImpact };
   }
   return {
     position: car.pos, ready, update, reset,
@@ -147,6 +230,8 @@ export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[]
       disposed = true;
       if (rig) { scene.remove(rig.root); releaseCarModel(rig.root); }
       smoke.atlas.dispose();
+      waterSplash.atlas.dispose();
+      mudSplash.atlas.dispose();
     }
   };
 }

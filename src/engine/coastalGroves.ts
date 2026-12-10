@@ -3,9 +3,10 @@ import type { ObstacleOBB } from "../types/arena.ts";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { buildFoliageSpherePuffGeometry, createFoliageCanopyMaterial, makeDeterministicRng } from "./folioCanopy.ts";
-import { bankDistance, coast, groundHeight, meadow, trailDistance } from "./coastalLayout.ts";
+import { bankDistance, coast, groundHeight, HERO_GARDEN, meadow, mudBogAt, SOCIAL_PLAZA, trailDistance } from "./coastalLayout.ts";
 
-import { addCoastalFurniture } from "./coastalFurniture.ts";
+import type { PlayerDriftPhysics } from "./carPhysics.ts";
+import { addCoastalFurniture, type CoastalFurnitureController } from "./coastalFurniture.ts";
 import { nearCoastalProp } from "./coastalPropSites.ts";
 
 type Tree = [x: number, z: number, scale: number];
@@ -92,14 +93,21 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }) {
     transform.scale.set(size * 1.25, size * 0.84, size);
     transform.rotation.y = rng() * 6.28;
     transform.updateMatrix();
-    if (!nearCoastalProp(x, z, size * 1.4)) shrubs.push(transform.matrix.clone());
+    if (
+      !nearCoastalProp(x, z, size * 1.4) &&
+      mudBogAt(x, z).mudMask <= 0.1 &&
+      Math.hypot(x - HERO_GARDEN.x, z - HERO_GARDEN.z) > 4.2
+    ) shrubs.push(transform.matrix.clone());
   }
   addCrowns(shrubs, ["#85743a", "#c2b54e"]);
 
   const obstacles: ObstacleOBB[] = Object.values(groves).flatMap(({ trees }) =>
-    trees.map(([x, z, scale]) => ({ x, z, heading: 0, hx: 0.22 * scale, hz: 0.22 * scale }))
+    trees.map(([x, z, scale]) => ({ x, z, heading: 0, hx: 0.36 * scale, hz: 0.36 * scale }))
   );
-  const furniture = addCoastalFurniture(scene, loader, bark, obstacles, () => disposed);
+  let furnitureCtrl: CoastalFurnitureController | null = null;
+  const furniture = addCoastalFurniture(scene, loader, bark, obstacles, () => disposed, ctrl => {
+    furnitureCtrl = ctrl;
+  });
   const treesReady = Object.entries(groves).map(async ([species, { colors, trees }]) => {
     const gltf = await loader.loadAsync("/folio-env/models/" + species + "TreesVisual.glb");
     const anchors: THREE.Matrix4[] = [];
@@ -137,10 +145,16 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }) {
     const failure = results.find(result => result.status === "rejected");
     if (!disposed && failure) console.warn("Coastal scenery could not fully load", failure.reason);
   });
-  return { ready, obstacles, dispose() { disposed = true; palette.dispose(); sdf.dispose(); bark.dispose(); } };
+  return {
+    ready,
+    obstacles,
+    stepDynamic: (dt: number, car: PlayerDriftPhysics) => furnitureCtrl?.stepAndCollide(dt, car) ?? 0,
+    resetDynamic: () => furnitureCtrl?.reset(),
+    dispose() { disposed = true; palette.dispose(); sdf.dispose(); bark.dispose(); },
+  };
 }
 
-export function addCoastalDetails(scene: THREE.Scene) {
+export function addCoastalDetails(scene: THREE.Scene, obstacles?: ObstacleOBB[]) {
   const rng = makeDeterministicRng(571);
   const item = new THREE.Object3D();
   const stones: THREE.Matrix4[] = [], petals: THREE.Matrix4[] = [];
@@ -156,13 +170,29 @@ export function addCoastalDetails(scene: THREE.Scene) {
     for (let j = 0; j < 2 + i % 4; j++) {
       const px = x + rng() * 1.4, pz = z + rng() * 0.85;
       const size = (0.16 + rng() ** 3 * 0.82) / (1 + j * 0.35);
+      const rotY = rng() * 6.28;
       item.position.set(px, groundHeight(px,pz) + size * 0.11, pz);
       item.scale.set(size * 1.3, size * 0.8, size);
-      item.rotation.set(rng(), rng() * 6.28, rng() * 0.3);
+      item.rotation.set(rng(), rotY, rng() * 0.3);
       item.updateMatrix();
-      if (nearCoastalProp(px, pz, size * 1.3)) continue;
+      if (
+        nearCoastalProp(px, pz, size * 1.3) ||
+        mudBogAt(px, pz).mudMask > 0.15 ||
+        Math.hypot(px - SOCIAL_PLAZA.x, pz - SOCIAL_PLAZA.z) < SOCIAL_PLAZA.radius + 1.2 ||
+        Math.hypot(px - HERO_GARDEN.x, pz - HERO_GARDEN.z) < 3.6
+      ) continue;
+      if (size >= 0.42 && trailDistance(px, pz) < 0.9) continue;
       stones.push(item.matrix.clone());
       stoneColors.push(new THREE.Color(stonesPalette[i % 4]));
+      if (obstacles && size >= 0.52 && trailDistance(px, pz) >= 1.1) {
+        obstacles.push({
+          x: px,
+          z: pz,
+          heading: rotY,
+          hx: size * 0.92,
+          hz: size * 0.70,
+        });
+      }
     }
   }
   for (const [x,z] of groves.cherry.trees) {
