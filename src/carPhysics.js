@@ -36,6 +36,7 @@ function stepVehicleDynamics(state, dt, throttle, targetWheelAngle, handbrake, o
     reverseForce = 6800,
     maxSpeed = 44.0,
     maxReverseSpeed = 14.0,
+    powerOversteerSpeed = 8.5,
   } = opts;
 
   const fwdX = Math.sin(state.heading);
@@ -87,7 +88,11 @@ function stepVehicleDynamics(state, dt, throttle, targetWheelAngle, handbrake, o
   let rearMu = muRear;
   if (handbrake) {
     rearMu *= 0.18;
-  } else if (throttle > 0.3 && (Math.abs(state.frontWheelAngle) > 0.14 || Math.abs(vLat) > 2.0) && vFwd > 8.5) {
+  } else if (
+    throttle > 0.3 &&
+    (Math.abs(state.frontWheelAngle) > 0.14 || Math.abs(vLat) > 1.8) &&
+    vFwd > powerOversteerSpeed
+  ) {
     // Power-on rear breakaway sustains wide smooth drifts under throttle
     rearMu *= 0.62;
   }
@@ -349,17 +354,16 @@ export class ChaseDriftAI {
     const utX = this._donutDir * urZ;
     const utZ = -this._donutDir * urX;
 
-    const targetRadius = 7.0;
+    // Target orbital drift circle (~8.0m) with smooth radial control so 35-45 deg drift locks cleanly
+    const targetRadius = 8.0;
     const radErr = dist - targetRadius;
     const vRadial = this.vel.x * urX + this.vel.z * urZ;
 
-    // Vector-field orbital convergence + strong outward escape when starting too close (< 6.0m)
-    const closeEscape = smoothstep(6.2, 4.4, dist);
-    const radialPull = clamp(radErr * 0.24 + vRadial * 0.09, -0.95, 0.85) - closeEscape * 1.35;
+    const closeEscape = smoothstep(6.4, 4.8, dist);
+    const radialPull = clamp(radErr * 0.16 + vRadial * 0.06, -0.44, 0.48) - closeEscape * 1.4;
     let desDirX = utX - urX * radialPull;
     let desDirZ = utZ - urZ * radialPull;
 
-    // Blend smooth obstacle deflection if main car parked beside a 3D landmark
     const avoid = computeObstacleRepulsion(this.pos, obstacles);
     desDirX += avoid.x * 2.2;
     desDirZ += avoid.z * 2.2;
@@ -371,56 +375,63 @@ export class ChaseDriftAI {
 
     const aiSpeed = this.vel.length();
     const velAngle = aiSpeed > 1.6 ? Math.atan2(this.vel.x, this.vel.z) : this.heading;
-    const headingErr = wrapAngle(targetBearing - this.heading);
     const velErr = wrapAngle(targetBearing - velAngle);
 
-    // Drift steering: track vector field while counter-steering holds a committed 20-32 deg sideways attitude
+    // Pro donut drift: sustain ~43-deg sideways pitch with visible opposite-lock counter-steer
+    const targetSlip = -this._donutDir * 0.75; // ~43 deg target locks into a smooth 37-47 deg circular drift
     const absAiSlip = Math.abs(this.slipAngle);
-    const turnAuthority = 1.0 - smoothstep(0.36, 0.66, absAiSlip);
-    const turnCmd = clamp(velErr * 1.68 + headingErr * 0.52, -0.62, 0.62) * turnAuthority;
-    const counterCmd = clamp(this.slipAngle * 0.86, -0.48, 0.48);
-    const targetWheelAngle = clamp(turnCmd + counterCmd, -0.62, 0.62);
+    const driftEngaged =
+      smoothstep(3.5, 6.0, aiSpeed) * (1.0 - smoothstep(0.55, 1.05, Math.abs(velErr)));
+
+    const targetYawRate = this._donutDir * (aiSpeed / Math.max(4.8, dist));
+    const orbitSteer = velErr * 1.35;
+    const slipHold = (this.slipAngle - targetSlip) * 1.05 * driftEngaged;
+    const yawHold = -(this.yawRate - targetYawRate) * 0.25 * driftEngaged;
+    const rawSteer = orbitSteer + slipHold + yawHold;
+
+    // Unlock deep opposite-lock only proportional to excess slip > 40 deg so car never snaps straight to 0 deg
+    const excessSlip = Math.max(0, -this.slipAngle * this._donutDir - 0.70);
+    const maxOpp = -(0.22 + Math.min(0.40, excessSlip * 1.8));
+    const targetWheelAngle =
+      aiSpeed > 5.0 && driftEngaged > 0.4
+        ? clamp(rawSteer * this._donutDir, maxOpp, 0.58) * this._donutDir
+        : clamp(rawSteer, -0.62, 0.62);
 
     const diff = targetWheelAngle - this.frontWheelAngle;
-    const maxStep = 8.5 * dt;
+    const maxStep = 11.0 * dt;
     this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
     this.steerAngle = this.frontWheelAngle;
 
     const toCenterDot = -(Math.sin(this.heading) * urX + Math.cos(this.heading) * urZ);
-    const alignDot = Math.sin(this.heading) * dirX + Math.cos(this.heading) * dirZ;
-
     const aiFwdSpeed =
       this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
 
-    // Hysteresis escape when parked tight against main car's bumper (< 5.5m) until clearing to 7.0m
-    if (dist < 5.5 && toCenterDot > 0.2 && aiSpeed < 3.2) {
+    // Only back out if slowly wedged nose-to-bumper behind stopped main car
+    if (dist < 5.3 && toCenterDot > 0.2 && aiSpeed < 2.8) {
       this._backingOut = true;
-    } else if (dist >= 7.0 || toCenterDot <= 0.05) {
+    } else if (dist >= 6.8 || toCenterDot <= 0.0) {
       this._backingOut = false;
     }
 
     let throttle;
     let kickHandbrake = false;
     if (this._backingOut) {
-      const targetRev = -4.2;
+      const targetRev = -4.0;
       throttle = clamp((targetRev - aiFwdSpeed) * 0.95, -1.0, 0.5);
     } else {
-      let desiredTotalSpeed = 9.5 - clamp(Math.max(0, radErr) * 0.52, 0, 2.2);
-      if (dist < 6.0) {
-        desiredTotalSpeed = 6.2;
-      } else if (aiSpeed < 3.5 && alignDot < 0.25) {
-        desiredTotalSpeed = 6.0;
-      }
+      const desiredTotalSpeed =
+        dist < 6.0 ? 6.8 : clamp(11.2 - radErr * 0.95 - vRadial * 0.35, 8.0, 13.8);
       const speedErr = desiredTotalSpeed - aiSpeed;
-      throttle = clamp(speedErr * 0.80, -0.78, 1.0);
-      kickHandbrake = absAiSlip < 0.26 && aiFwdSpeed > 6.2 && dist > 6.2 && dist < 11.5 && alignDot > 0.35;
+      throttle = clamp(speedErr * 0.85, -0.60, 1.0);
+      kickHandbrake = absAiSlip < 0.38 && aiSpeed > 6.5 && dist > 6.4 && Math.abs(velErr) < 0.5;
     }
 
     stepVehicleDynamics(this, dt, throttle, targetWheelAngle, kickHandbrake, {
       muFront: 2.02,
-      muRear: 0.93,
-      engineForce: 26000,
-      maxSpeed: 20.0,
+      muRear: 0.85,
+      engineForce: 28500,
+      maxSpeed: 22.0,
+      powerOversteerSpeed: 999,
     });
   }
 
