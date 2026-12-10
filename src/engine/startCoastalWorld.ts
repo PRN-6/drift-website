@@ -130,7 +130,7 @@ export function startCoastalWorld(
   window.addEventListener("keyup", keyboard);
   window.addEventListener("blur", clearInput);
   document.addEventListener("visibilitychange", visibility);
-  void groves.ready.then(() => { if (!disposed) renderer.shadowMap.needsUpdate = true; });
+  void Promise.all([groves.ready, socialsPlaza.ready]).then(() => { if (!disposed) renderer.shadowMap.needsUpdate = true; });
 
   function resize() {
     const width = Math.max(canvas.clientWidth, 1), height = Math.max(canvas.clientHeight, 1);

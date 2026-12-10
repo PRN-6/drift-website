@@ -25,7 +25,7 @@ export function bankDistance(x: number, z: number) {
   return Math.min(inlet, ocean);
 }
 
-export const SOCIAL_PLAZA = { x: 33.5, z: -22.5, radius: 9.0 } as const;
+export const SOCIAL_PLAZA = { x: 45.0, z: -27.5, radius: 17.0 } as const;
 export const HERO_GARDEN = { x: 20.5, z: -25.8, radius: 4.8 } as const;
 
 function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
@@ -37,8 +37,8 @@ function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz:
 
 function socialPlazaDistance(x: number, z: number) {
   const circle = Math.hypot(x - SOCIAL_PLAZA.x, z - SOCIAL_PLAZA.z) - SOCIAL_PLAZA.radius;
-  const entryA = segDist(x, z, 39.2, -4.5, 36.8, -13.5) - 2.3;
-  const entryB = segDist(x, z, 36.8, -13.5, 33.5, -19.5) - 2.5;
+  const entryA = segDist(x, z, 44.5, -5.3, 45.0, -14.5) - 2.8;
+  const entryB = segDist(x, z, 45.0, -14.5, SOCIAL_PLAZA.x, SOCIAL_PLAZA.z + 3.5) - 3.2;
   return Math.min(circle, entryA, entryB);
 }
 
@@ -73,7 +73,8 @@ export interface MudBogSample {
 
 function rawGroundHeight(x: number, z: number, bank = bankDistance(x, z), grass = meadow(x, z, bank)) {
   const rise = MathUtils.clamp(bank * 0.21, -1.5, 0.52);
-  const hills = smooth(Math.max(Math.abs(z) - 29, Math.abs(x) - 39), 0, 30) * smooth(bank, 3, 19)
+  const plazaFlat = 1 - smooth(socialPlazaDistance(x, z), -0.5, 6.0);
+  const hills = smooth(Math.max(Math.abs(z) - 29, Math.abs(x) - 39), 0, 30) * smooth(bank, 3, 19) * (1 - plazaFlat)
     * (1.8 + 1.2 * Math.sin(x * 0.042 + z * 0.036) + 0.65 * Math.cos(z * 0.088));
   return rise + hills + grass * (0.26 + 0.22 * Math.sin(x * 0.28 + z * 0.17) + 0.18 * Math.cos(z * 0.35));
 }
