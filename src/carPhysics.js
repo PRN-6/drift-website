@@ -1005,3 +1005,181 @@ export function resolveCarObstacleCollision(car, obs) {
 
   return impactSpeed;
 }
+
+function resolveCarLetterCollision(car, letter) {
+  const carHx = car instanceof ChaseDriftAI ? 1.02 : 1.06;
+  const carHz = car instanceof ChaseDriftAI ? 2.36 : 2.45;
+  const sep = findSatSeparation(
+    car.pos.x,
+    car.pos.z,
+    car.heading,
+    carHx,
+    carHz,
+    letter.pos.x,
+    letter.pos.z,
+    letter.heading,
+    letter.hx,
+    letter.hz
+  );
+  if (!sep) return 0;
+
+  const invCar = 1 / 1480;
+  const invLetter = 1 / letter.mass;
+  const invSum = invCar + invLetter;
+
+  car.pos.x += sep.nx * sep.overlap * (invCar / invSum);
+  car.pos.z += sep.nz * sep.overlap * (invCar / invSum);
+  letter.pos.x -= sep.nx * sep.overlap * (invLetter / invSum);
+  letter.pos.z -= sep.nz * sep.overlap * (invLetter / invSum);
+
+  const rvx = car.vel.x - letter.vel.x;
+  const rvz = car.vel.z - letter.vel.z;
+  const vn = rvx * sep.nx + rvz * sep.nz;
+
+  let impactSpeed = 0;
+  if (vn < 0) {
+    impactSpeed = -vn;
+    const restitution = 0.44;
+    const j = (-(1 + restitution) * vn) / invSum;
+
+    car.vel.x += sep.nx * j * invCar;
+    car.vel.z += sep.nz * j * invCar;
+    letter.vel.x -= sep.nx * j * invLetter;
+    letter.vel.z -= sep.nz * j * invLetter;
+
+    const cross = (letter.pos.x - car.pos.x) * sep.nz - (letter.pos.z - car.pos.z) * sep.nx;
+    car.yawRate += clamp(cross * j * invCar * 0.16, -1.2, 1.2);
+    letter.yawRate += clamp(-cross * j * invLetter * 0.95, -7.5, 7.5);
+
+    const joltCar = clamp(impactSpeed * 0.006, 0, 0.055);
+    car.rollRad += (sep.nx * sep.aLeftX + sep.nz * sep.aLeftZ) * joltCar;
+
+    // Physical rock/tip kick on the struck 3D block along impact vector
+    const hitMag = clamp(j * invLetter * 0.22, 0, 3.6);
+    letter.tiltVelX += -sep.nz * hitMag;
+    letter.tiltVelZ += sep.nx * hitMag;
+  }
+
+  return impactSpeed;
+}
+
+function resolveLetterPairCollision(a, b) {
+  const dx = a.pos.x - b.pos.x;
+  const dz = a.pos.z - b.pos.z;
+  const maxReach = a.hx + a.hz + b.hx + b.hz;
+  if (dx * dx + dz * dz > maxReach * maxReach) return;
+
+  const sep = findSatSeparation(
+    a.pos.x,
+    a.pos.z,
+    a.heading,
+    a.hx,
+    a.hz,
+    b.pos.x,
+    b.pos.z,
+    b.heading,
+    b.hx,
+    b.hz
+  );
+  if (!sep) return;
+
+  const invA = 1 / a.mass;
+  const invB = 1 / b.mass;
+  const invSum = invA + invB;
+
+  a.pos.x += sep.nx * sep.overlap * (invA / invSum);
+  a.pos.z += sep.nz * sep.overlap * (invA / invSum);
+  b.pos.x -= sep.nx * sep.overlap * (invB / invSum);
+  b.pos.z -= sep.nz * sep.overlap * (invB / invSum);
+
+  const rvx = a.vel.x - b.vel.x;
+  const rvz = a.vel.z - b.vel.z;
+  const vn = rvx * sep.nx + rvz * sep.nz;
+  if (vn < 0) {
+    const restitution = 0.42;
+    const j = (-(1 + restitution) * vn) / invSum;
+    a.vel.x += sep.nx * j * invA;
+    a.vel.z += sep.nz * j * invA;
+    b.vel.x -= sep.nx * j * invB;
+    b.vel.z -= sep.nz * j * invB;
+
+    const cross = (b.pos.x - a.pos.x) * sep.nz - (b.pos.z - a.pos.z) * sep.nx;
+    a.yawRate += clamp(cross * j * invA * 0.65, -5.0, 5.0);
+    b.yawRate -= clamp(cross * j * invB * 0.65, -5.0, 5.0);
+  }
+}
+
+/**
+ * Integrates dynamic 3D portfolio letter physics (sliding friction, car-to-letter impacts, domino collisions).
+ */
+export function stepDynamicLetters(dt, letters, cars) {
+  if (!letters || letters.length === 0) return { playerImpact: 0 };
+
+  let playerImpact = 0;
+
+  for (const car of cars) {
+    const isPlayer = !(car instanceof ChaseDriftAI);
+    for (const letter of letters) {
+      const imp = resolveCarLetterCollision(car, letter);
+      if (isPlayer && imp > playerImpact) {
+        playerImpact = imp;
+      }
+    }
+  }
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < letters.length; i++) {
+      const a = letters[i];
+      for (let j = i + 1; j < letters.length; j++) {
+        const b = letters[j];
+        if (
+          a.vel.lengthSq() < 0.0004 &&
+          b.vel.lengthSq() < 0.0004 &&
+          Math.abs(a.yawRate) < 0.002 &&
+          Math.abs(b.yawRate) < 0.002
+        ) {
+          continue;
+        }
+        resolveLetterPairCollision(a, b);
+      }
+    }
+  }
+
+  const linDecay = Math.exp(-4.2 * dt);
+  const angDecay = Math.exp(-4.8 * dt);
+  const tiltDecay = Math.exp(-8.5 * dt);
+
+  for (const b of letters) {
+    b.pos.addScaledVector(b.vel, dt);
+    b.heading = wrapAngle(b.heading + b.yawRate * dt);
+    b.vel.multiplyScalar(linDecay);
+    b.yawRate *= angDecay;
+
+    if (b.vel.lengthSq() < 0.0002) b.vel.set(0, 0, 0);
+    if (Math.abs(b.yawRate) < 0.001) b.yawRate = 0;
+
+    // Damped rock/tilt spring so heavy thick blocks tilt briefly on smash then rest flat
+    b.tiltVelX += -b.tiltX * 95.0 * dt;
+    b.tiltVelZ += -b.tiltZ * 95.0 * dt;
+    b.tiltVelX *= tiltDecay;
+    b.tiltVelZ *= tiltDecay;
+    b.tiltX = clamp(b.tiltX + b.tiltVelX * dt, -0.32, 0.32);
+    b.tiltZ = clamp(b.tiltZ + b.tiltVelZ * dt, -0.32, 0.32);
+    if (Math.abs(b.tiltX) < 0.001 && Math.abs(b.tiltVelX) < 0.002) {
+      b.tiltX = 0;
+      b.tiltVelX = 0;
+    }
+    if (Math.abs(b.tiltZ) < 0.001 && Math.abs(b.tiltVelZ) < 0.002) {
+      b.tiltZ = 0;
+      b.tiltVelZ = 0;
+    }
+
+    const liftY = Math.min(0.22, (Math.abs(b.tiltX) + Math.abs(b.tiltZ)) * 0.25);
+    if (b.mesh) {
+      b.mesh.position.set(b.pos.x, liftY, b.pos.z);
+      b.mesh.rotation.set(b.tiltX, b.heading, b.tiltZ);
+    }
+  }
+
+  return { playerImpact };
+}

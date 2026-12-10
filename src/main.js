@@ -9,6 +9,7 @@ import {
   ChaseDriftAI,
   resolveCarCollision,
   resolveCarObstacleCollision,
+  stepDynamicLetters,
 } from "./carPhysics.js";
 import { DriftSmokeSystem } from "./smokeSystem.js";
 import { SkidMarkSystem } from "./skidMarks.js";
@@ -315,6 +316,7 @@ async function init() {
   function resetArena() {
     playerPhysics.reset(0, 0, 0);
     chaseAI.reset(playerPhysics.pos, playerPhysics.heading);
+    portfolioWorld.resetLetters();
     skidMarks.clear();
     smokeSystem.clear();
   }
@@ -389,6 +391,8 @@ async function init() {
     playerPhysics.update(dt, input);
     chaseAI.update(dt, playerPhysics, portfolioWorld.obstacles);
     let impact = resolveCarCollision(playerPhysics, chaseAI);
+    const { playerImpact } = stepDynamicLetters(dt, portfolioWorld.letters, [playerPhysics, chaseAI]);
+    impact = Math.max(impact, playerImpact);
     for (const obs of portfolioWorld.obstacles) {
       impact = Math.max(impact, resolveCarObstacleCollision(playerPhysics, obs));
       resolveCarObstacleCollision(chaseAI, obs);
