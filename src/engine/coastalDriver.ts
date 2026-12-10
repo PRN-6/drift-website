@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { FLEET_META, type CarRig, type CarTelemetry, type InputState, type ObstacleOBB } from "../types/arena.ts";
+import type { CarRig, CarTelemetry, InputState, ObstacleOBB } from "../types/arena.ts";
 import { PlayerDriftPhysics, resolveCarObstacleCollision } from "./carPhysics.ts";
 import { createStudioEnvironment } from "./createStudioEnvironment.ts";
 import { setupCarRig } from "./carRig.ts";
@@ -32,8 +32,8 @@ export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[]
   const skids = new SkidMarkSystem(scene, 1800, groundHeight, 0x8d5730);
   const smoke = new DriftSmokeSystem(scene, 720, {
     groundHeight,
-    sunColor: 0xfff6e2,
-    shadowColor: 0xb98556,
+    sunColor: 0xf0bc79,
+    shadowColor: 0x985e34,
   });
   const cars: [CarRig, CarTelemetry][] = [];
   const up = new THREE.Vector3(0, 1, 0);
@@ -42,18 +42,28 @@ export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[]
   const pose = new THREE.Quaternion();
   let disposed = false;
   let rig: CarRig | undefined;
+  let tireDirt = 0;
+  let bodyDirt = 0;
 
   function reset() {
     car.reset(spawn.x, spawn.z, spawn.heading);
     car.pos.y = groundHeight(spawn.x, spawn.z);
+    tireDirt = 0;
+    bodyDirt = 0;
+    rig?.setDirt?.(0, 0);
     skids.clear();
     smoke.clear();
   }
   reset();
 
-  const ready = new GLTFLoader().loadAsync("/models/lbworks_gtr.glb").then(({ scene: model }) => {
+  const ready = new GLTFLoader().loadAsync("/models/toyota_t100_28_race.glb").then(({ scene: model }) => {
     if (disposed) { releaseCarModel(model); return; }
-    rig = setupCarRig(model, "LBWorks_GTR", FLEET_META.lbworks_gtr.rigOpts, renderer.capabilities.getMaxAnisotropy());
+    rig = setupCarRig(
+      model,
+      "Toyota_T100_Rally",
+      { unitScale: 0.90, materialMode: "showroom", rigMode: "t100", yPad: 0.0 },
+      renderer.capabilities.getMaxAnisotropy()
+    );
     const reflections = createStudioEnvironment(renderer);
     rig.root.traverse(mesh => {
       if (!(mesh instanceof THREE.Mesh)) return;
@@ -92,7 +102,7 @@ export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[]
     // Sample across the wheelbase and track so a single tuft or bump cannot tip the whole car.
     const { x, z } = car.pos;
     const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
-    const wheelbase = 2.78, track = 1.6;
+    const wheelbase = 2.86, track = 1.6;
     const height = (along: number, across: number) =>
       groundHeight(x + fx * along + fz * across, z + fz * along - fx * across);
     const fl = height(wheelbase / 2, track / 2), fr = height(wheelbase / 2, -track / 2);
@@ -109,14 +119,21 @@ export function createCoastalDriver(scene: THREE.Scene, obstacles: ObstacleOBB[]
       THREE.MathUtils.clamp((1.4 - trail) * 0.7, 0, 1)
     );
     const moveSpeed = car.vel.length();
-    const moveRoost = moveSpeed > 0.9
-      ? roadOrSand * THREE.MathUtils.clamp(0.42 + (moveSpeed - 0.9) / 14.0, 0.42, 0.94)
-      : 0;
-    const launchBoost = (input.forward || input.backward) && moveSpeed > 0.7 && moveSpeed < 14
-      ? roadOrSand * 0.34
-      : 0;
-    telemetry.smoke = Math.min(1, Math.max(telemetry.smoke, moveRoost + launchBoost));
-    const rutIntensity = Math.max(telemetry.smoke * 0.85, moveRoost * 0.55);
+    const distMoved = moveSpeed * dt;
+    // Stay completely clean while parked or moving slowly (< ~34 km/h); kick up brown rally sand only at speed
+    const moveRoost = roadOrSand * THREE.MathUtils.smoothstep(moveSpeed, 9.5, 20.0) * 0.98;
+    const driftDust = (moveSpeed >= 7.5 || input.handbrake) ? telemetry.smoke : 0;
+    telemetry.smoke = Math.min(1, Math.max(driftDust, moveRoost));
+    if (distMoved > 0.002) {
+      // Tire treads pick up sand/dirt immediately as the wheels roll across the sand trail & meadow
+      tireDirt = Math.min(1, tireDirt + distMoved * (0.006 + 0.019 * roadOrSand));
+      // Chassis & wheel arches accumulate mud splatters & sand dust over distance, speed, and drifting
+      const speedKick = THREE.MathUtils.smoothstep(moveSpeed, 2.5, 18.0);
+      const driftKick = telemetry.smoke * 0.85;
+      bodyDirt = Math.min(1, bodyDirt + distMoved * (0.0028 + 0.0052 * speedKick + 0.0075 * driftKick) * (0.45 + 0.55 * roadOrSand));
+      rig.setDirt?.(tireDirt, bodyDirt);
+    }
+    const rutIntensity = Math.max(driftDust * 0.85, moveRoost * 0.65);
     tilt.setFromUnitVectors(up, normal);
     pose.setFromAxisAngle(up, car.heading).premultiply(tilt).toArray(telemetry.quat);
     rig.applyTelemetry(telemetry, dt);

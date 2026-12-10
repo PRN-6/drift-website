@@ -398,9 +398,9 @@ export class DriftSmokeSystem {
         0.52 + intensity * 0.42 + Math.random() * 0.35,
         vz * 0.10 - fwdZ * jetBack + leftZ * wheelKickOut + (Math.random() - 0.5) * 0.85,
         2.45 + intensity * 1.65 + Math.random() * 0.85,
-        0.66 + intensity * 0.28 + Math.random() * 0.18,
-        3.50 + intensity * 2.55 + Math.random() * 1.15,
-        (0.76 + intensity * 0.38) * Math.min(1, 0.58 + intensity * 0.72),
+        0.52 + intensity * 0.38 + Math.random() * 0.16,
+        2.60 + intensity * 3.10 + Math.random() * 1.05,
+        (0.40 + intensity * 0.55) * Math.min(1, 0.25 + intensity * 1.05),
         braking * 0.18,
         0.62,
         0.95
@@ -413,23 +413,25 @@ export class DriftSmokeSystem {
     const rearGy = this.options.groundHeight ? this.options.groundHeight(this._tmpWorld.x, this._tmpWorld.z) : 0;
     const wakeY = Math.max(rearGy + 0.32, this._tmpWorld.y);
 
-    this._spawnPuff(
-      this._tmpWorld.x + (Math.random() - 0.5) * 0.55,
-      wakeY,
-      this._tmpWorld.z + (Math.random() - 0.5) * 0.55,
-      vx * 0.06 - fwdX * (1.1 + intensity * 1.8) + leftX * (Math.random() - 0.5) * 1.45,
-      0.68 + intensity * 0.55 + Math.random() * 0.48,
-      vz * 0.06 - fwdZ * (1.1 + intensity * 1.8) + leftZ * (Math.random() - 0.5) * 1.45,
-      2.85 + intensity * 1.85 + Math.random() * 1.05,
-      0.92 + intensity * 0.42 + Math.random() * 0.22,
-      4.30 + intensity * 2.85 + Math.random() * 1.35,
-      (0.70 + intensity * 0.34) * Math.min(1, 0.52 + intensity * 0.75),
-      0,
-      0.40,
-      1.35
-    );
+    if (intensity > 0.18) {
+      this._spawnPuff(
+        this._tmpWorld.x + (Math.random() - 0.5) * 0.55,
+        wakeY,
+        this._tmpWorld.z + (Math.random() - 0.5) * 0.55,
+        vx * 0.06 - fwdX * (1.1 + intensity * 1.8) + leftX * (Math.random() - 0.5) * 1.45,
+        0.68 + intensity * 0.55 + Math.random() * 0.48,
+        vz * 0.06 - fwdZ * (1.1 + intensity * 1.8) + leftZ * (Math.random() - 0.5) * 1.45,
+        2.65 + intensity * 1.95 + Math.random() * 1.05,
+        0.74 + intensity * 0.52 + Math.random() * 0.20,
+        3.20 + intensity * 3.40 + Math.random() * 1.25,
+        (0.32 + intensity * 0.62) * Math.min(1, intensity * 1.15),
+        0,
+        0.40,
+        1.35
+      );
+    }
 
-    if (intensity > 0.35) {
+    if (intensity > 0.42) {
       this._spawnPuff(
         this._tmpWorld.x + (Math.random() - 0.5) * 0.85,
         wakeY + 0.22,
@@ -438,9 +440,9 @@ export class DriftSmokeSystem {
         0.85 + Math.random() * 0.55,
         vz * 0.04 - fwdZ * 0.95 + leftZ * (Math.random() - 0.5) * 1.8,
         3.20 + intensity * 1.75 + Math.random() * 1.15,
-        1.15 + intensity * 0.45,
-        5.20 + intensity * 2.95 + Math.random() * 1.45,
-        (0.58 + intensity * 0.30) * Math.min(1, 0.46 + intensity * 0.7),
+        1.05 + intensity * 0.50,
+        4.60 + intensity * 3.15 + Math.random() * 1.45,
+        (0.34 + intensity * 0.50) * Math.min(1, intensity),
         0,
         0.34,
         1.45

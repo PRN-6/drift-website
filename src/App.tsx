@@ -44,7 +44,7 @@ export function App() {
       {status === "ready" && <div className="coast-driving"><DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} /></div>}
       {status === "graphicsError" ? <p className="coast-tools" role="alert">This landscape needs WebGL 2. Enable hardware acceleration and reload.</p> :
         status === "carError" ? <div className="coast-tools" role="alert">Car failed to load. <button type="button" onClick={() => location.reload()}>Retry</button></div> :
-        status === "loading" ? <p className="coast-tools coast-loading" role="status">Loading GT-R...</p> :
+        status === "loading" ? <p className="coast-tools coast-loading" role="status">Loading Rally Truck...</p> :
         <div className="coast-tools">
           <span className="coast-key-hint">WASD / arrows to drive | Space to drift</span>
           <button type="button" onClick={() => { world.current?.reset(); canvas.current?.focus(); }} aria-label="Respawn car" title="Respawn car (R)">

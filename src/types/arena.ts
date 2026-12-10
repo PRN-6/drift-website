@@ -15,7 +15,7 @@ export type WheelCorner = "FL" | "FR" | "RL" | "RR";
 export interface RigSetupOptions {
   unitScale: number;
   materialMode: "lbworks" | "gt1" | "showroom";
-  rigMode: "lbworks" | "gt1" | "auto";
+  rigMode: "lbworks" | "gt1" | "t100" | "auto";
   yPad: number;
 }
 
@@ -67,6 +67,8 @@ export interface CarRig {
   setCastShadow(enabled: boolean): void;
   /** Soften windshield/glass tint and banners so inside-the-car driver view sees out cleanly. */
   setCockpitView(enabled: boolean): void;
+  /** Accumulate real-time sand/mud buildup across wheels (0..1) and chassis panels (0..1). */
+  setDirt?(tireDirt: number, bodyDirt: number): void;
   applyTelemetry(frameData: CarTelemetry, dt?: number): void;
 }
 

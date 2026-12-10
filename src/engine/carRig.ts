@@ -378,7 +378,9 @@ function enhanceCarMaterials(
         const isTire = /tyre|tire|rubber|sidewall/.test(name);
         const isWindow = /window|windshield|mat_glass/.test(name);
         const isLightGlass = (/glass|lamp/.test(name) && !isWindow) || /glass_clear|glass_00/.test(name);
-        const isHeroPaint = /paint|carpaint|ext1|wc_team_body|redbull_paint|redbull_decal|r8c_parts/.test(name);
+        const isHeroPaint = /paint|carpaint|ext1|wc_team_body|redbull_paint|redbull_decal|r8c_parts|truck_texturehuman/.test(
+          name
+        );
         const isRearLight = /rear_light|emissive_light_rear/.test(name);
 
         const bucketTag = isTire
@@ -937,6 +939,29 @@ function buildWheelRig(
             RR: mapCorner("group2", false),
           };
         })()
+      : rigMode === "t100"
+      ? {
+          FL: {
+            spinNames: ["Whl_HD_FL"],
+            caliperNames: ["Caliper_FL__091614SSUV_HD_wheeltyre_0"],
+            steerable: true,
+          },
+          FR: {
+            spinNames: ["Whl_HD_FR"],
+            caliperNames: ["Caliper_FR__091614SSUV_HD_wheeltyre_0"],
+            steerable: true,
+          },
+          RL: {
+            spinNames: ["Whl_HD_RL"],
+            caliperNames: ["Caliper_RL__091614SSUV_HD_wheeltyre_0"],
+            steerable: false,
+          },
+          RR: {
+            spinNames: ["Whl_HD_RR"],
+            caliperNames: ["Caliper_RR__091614SSUV_HD_wheeltyre_0"],
+            steerable: false,
+          },
+        }
       : collectAutoWheelSpecs(carRoot, modelScene);
 
   const box = new THREE.Box3();
@@ -1023,6 +1048,121 @@ function buildWheelRig(
   return wheels;
 }
 
+function applyRallyDirtShader(
+  mat: THREE.MeshStandardMaterial,
+  isWheel: boolean,
+  uTireDirt: { value: number },
+  uBodyDirt: { value: number }
+): void {
+  mat.customProgramCacheKey = () => (isWheel ? "rally-dirt-wheel-v1" : "rally-dirt-body-v1");
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTireDirt = uTireDirt;
+    shader.uniforms.uBodyDirt = uBodyDirt;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vDirtLocalPos;
+        varying vec3 vDirtLocalNorm;`
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        vDirtLocalPos = position;
+        vDirtLocalNorm = normal;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        uniform float uTireDirt;
+        uniform float uBodyDirt;
+        varying vec3 vDirtLocalPos;
+        varying vec3 vDirtLocalNorm;
+
+        float dirtHash(vec3 p) {
+          p = fract(p * 0.3183099 + 0.1);
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
+
+        float dirtNoise(vec3 x) {
+          vec3 i = floor(x);
+          vec3 f = fract(x);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(dirtHash(i + vec3(0,0,0)), dirtHash(i + vec3(1,0,0)), f.x),
+                mix(dirtHash(i + vec3(0,1,0)), dirtHash(i + vec3(1,1,0)), f.x), f.y),
+            mix(mix(dirtHash(i + vec3(0,0,1)), dirtHash(i + vec3(1,0,1)), f.x),
+                mix(dirtHash(i + vec3(0,1,1)), dirtHash(i + vec3(1,1,1)), f.x), f.y),
+            f.z
+          );
+        }`
+      )
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        float vDirtAmt = 0.0;
+        vec3 sandLight = vec3(0.70, 0.38, 0.13); // linear sRGB matching sunlit desert sand
+        vec3 mudDark = vec3(0.24, 0.10, 0.032);  // darker packed mud/earth splatter
+
+        ${
+          isWheel
+            ? `
+        if (uTireDirt > 0.002) {
+          float rad = length(vDirtLocalPos.yz);
+          float treadMask = smoothstep(0.18, 0.29, rad);
+          float n1 = dirtNoise(vDirtLocalPos * 16.0);
+          float n2 = dirtNoise(vDirtLocalPos * 38.0);
+          float grain = n1 * 0.65 + n2 * 0.35;
+          float rimDust = smoothstep(0.06, 0.21, rad) * (0.35 + 0.45 * n1);
+          float raw = max(treadMask * (0.62 + 0.38 * grain), rimDust * 0.65);
+          vDirtAmt = clamp(raw * uTireDirt * 1.18, 0.0, 0.94);
+          vec3 wheelMudCol = mix(mudDark, sandLight, smoothstep(0.25, 0.85, grain));
+          diffuseColor.rgb = mix(diffuseColor.rgb, wheelMudCol, vDirtAmt);
+        }
+        `
+            : `
+        if (uBodyDirt > 0.002) {
+          float nLarge = dirtNoise(vDirtLocalPos * 3.8);
+          float nMed = dirtNoise(vDirtLocalPos * 11.5);
+          float nFine = dirtNoise(vDirtLocalPos * 30.0);
+          // Lower body rocker / bumper crust
+          float heightGrad = 1.0 - smoothstep(0.28, 1.32, vDirtLocalPos.y + (nLarge - 0.5) * 0.32);
+          // Heavy mud splatters thrown behind front (z~1.4) & rear (z~-1.4) wheels along sides
+          float sideDist = smoothstep(0.32, 0.86, abs(vDirtLocalPos.x));
+          float frontArch = exp(-pow((vDirtLocalPos.z - 0.85) / 0.72, 2.0));
+          float rearArch = exp(-pow((vDirtLocalPos.z + 1.55) / 0.85, 2.0));
+          float wheelRoostMask = sideDist * max(frontArch, rearArch) * (1.0 - smoothstep(0.45, 1.25, vDirtLocalPos.y));
+          // Fine airborne settled sand dust across upward-facing hood / fenders / bed
+          float upward = clamp(vDirtLocalNorm.y * 0.5 + 0.5, 0.0, 1.0);
+          float dustSettled = upward * (0.28 + 0.42 * nLarge) * 0.46;
+          float splatterBlobs = smoothstep(0.46, 0.78, nMed * 0.65 + nFine * 0.35);
+          float combinedMask = max(heightGrad * (0.45 + 0.55 * splatterBlobs), wheelRoostMask * (0.55 + 0.55 * splatterBlobs));
+          combinedMask = max(combinedMask, dustSettled);
+          vDirtAmt = clamp(combinedMask * smoothstep(0.0, 1.0, uBodyDirt) * 1.15, 0.0, 0.88);
+          vec3 bodyDirtCol = mix(sandLight, mudDark, splatterBlobs * heightGrad * 0.58);
+          diffuseColor.rgb = mix(diffuseColor.rgb, bodyDirtCol, vDirtAmt);
+        }
+        `
+        }`
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.96, vDirtAmt);`
+      )
+      .replace(
+        "#include <metalnessmap_fragment>",
+        `#include <metalnessmap_fragment>
+        metalnessFactor = mix(metalnessFactor, 0.03, vDirtAmt);`
+      );
+  };
+  mat.needsUpdate = true;
+}
+
 /**
  * Normalize a loaded GLTF car into 1:1 meters flush on Y=0 with full steering/wheel rig.
  */
@@ -1069,6 +1209,47 @@ export function setupCarRig(
   const wheels = buildWheelRig(carRoot, gltfScene, rigMode);
   mergeStaticBodyMeshes(bodyPivot, gltfScene);
   const { lightObjects, tailGlowMesh } = addCarLights(bodyPivot);
+
+  const uTireDirt = { value: 0 };
+  const uBodyDirt = { value: 0 };
+  if (rigMode === "t100") {
+    const patchedMats = new Set<THREE.Material>();
+    for (const w of Object.values(wheels)) {
+      w?.spinPivot.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh || !m.material) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        mats.forEach((mat) => {
+          if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial && !patchedMats.has(mat)) {
+            patchedMats.add(mat);
+            applyRallyDirtShader(mat as THREE.MeshStandardMaterial, true, uTireDirt, uBodyDirt);
+          }
+        });
+      });
+      w?.steerPivot.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh || !m.material) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        mats.forEach((mat) => {
+          if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial && !patchedMats.has(mat)) {
+            patchedMats.add(mat);
+            applyRallyDirtShader(mat as THREE.MeshStandardMaterial, true, uTireDirt, uBodyDirt);
+          }
+        });
+      });
+    }
+    bodyPivot.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || m === tailGlowMesh || !m.material) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      mats.forEach((mat) => {
+        if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial && !patchedMats.has(mat)) {
+          patchedMats.add(mat);
+          applyRallyDirtShader(mat as THREE.MeshStandardMaterial, false, uTireDirt, uBodyDirt);
+        }
+      });
+    });
+  }
   contactShadow.matrixAutoUpdate = false;
   contactShadow.updateMatrix();
   tailGlowMesh.matrixAutoUpdate = false;
@@ -1129,6 +1310,10 @@ export function setupCarRig(
         }
         mat.needsUpdate = true;
       }
+    },
+    setDirt(tireDirt: number, bodyDirt: number) {
+      uTireDirt.value = Math.max(0, Math.min(1, tireDirt));
+      uBodyDirt.value = Math.max(0, Math.min(1, bodyDirt));
     },
     applyTelemetry(frameData: CarTelemetry, dt = 0.016) {
       carRoot.position.set(frameData.pos[0], frameData.pos[1], frameData.pos[2]);
