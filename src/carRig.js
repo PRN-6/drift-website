@@ -732,7 +732,7 @@ export function setupCarRig(gltfScene, name, isLbWorks, maxAnisotropy = 8) {
 /**
  * Lightweight static showroom setup for parked extra cars (lean MeshStandardMaterial + merged static batches + AO pad).
  */
-export function setupParkedCar(gltfScene, name, maxAnisotropy = 4) {
+export function setupParkedCar(gltfScene, name, maxAnisotropy = 8) {
   const carRoot = new THREE.Group();
   carRoot.name = `${name}_ParkedRoot`;
 
@@ -750,6 +750,7 @@ export function setupParkedCar(gltfScene, name, maxAnisotropy = 4) {
   bbox.getSize(size);
   carRoot.add(createContactShadowMesh(size));
 
+  const targetAniso = Math.max(1, Math.min(maxAnisotropy, 8));
   const matCache = new Map();
   gltfScene.traverse((obj) => {
     if (!obj.isMesh) return;
@@ -764,26 +765,60 @@ export function setupParkedCar(gltfScene, name, maxAnisotropy = 4) {
 
       const nameLow = (m.name || "").toLowerCase();
       const isTire = /tyre|tire|rubber/.test(nameLow);
-      const isGlass = /glass|window/.test(nameLow);
-      const isBrightUntextured = !m.map && m.color && m.color.r > 0.68 && m.color.g > 0.68 && m.color.b > 0.68;
-      const result = tuneStandard(
-        m,
-        isTire
-          ? { roughness: 0.84, metalness: 0.02, envMapIntensity: 0.5 }
-          : isGlass
-          ? { roughness: 0.06, metalness: 0.1, envMapIntensity: 1.65 }
-          : isBrightUntextured
-          ? {
-              roughness: Math.max(m.roughness ?? 0.34, 0.34),
-              envMapIntensity: 0.72,
-            }
-          : {
-              roughness: Math.min(m.roughness ?? 0.35, 0.42),
-              envMapIntensity: Math.max(m.envMapIntensity ?? 1.0, 1.25),
-            }
-      );
+      const isWindow = /window|windshield|mat_glass/.test(nameLow);
+      const isLightGlass = /glass|lamp/.test(nameLow) && !isWindow;
+      const isHeroPaint = /paint|carpaint|ext1|wc_team_body|redbull_paint|redbull_decal|r8c_parts/.test(nameLow);
+
+      let result;
+      if (isTire) {
+        result = tuneStandard(m, { roughness: 0.84, metalness: 0.02, envMapIntensity: 0.45 });
+      } else if (isWindow) {
+        result = upgradeToPhysical(m, {
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.015,
+          roughness: 0.02,
+          metalness: 0.08,
+          ior: 1.52,
+          reflectivity: 1.0,
+          envMapIntensity: 2.25,
+          ...(m.map ? {} : { color: new THREE.Color(0x0b1018), transparent: true, opacity: 0.62 }),
+        });
+      } else if (isLightGlass) {
+        result = upgradeToPhysical(m, {
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.02,
+          roughness: 0.03,
+          metalness: 0.06,
+          ior: 1.54,
+          reflectivity: 1.0,
+          envMapIntensity: 2.1,
+        });
+      } else if (isHeroPaint) {
+        result = upgradeToPhysical(m, {
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.03,
+          ior: 1.52,
+          specularIntensity: 1.0,
+          roughness: Math.min(m.roughness ?? 0.16, 0.18),
+          metalness: Math.max(m.metalness ?? 0.28, 0.25),
+          envMapIntensity: 1.80,
+        });
+      } else {
+        const isBrightUntextured =
+          !m.map && m.color && m.color.r > 0.68 && m.color.g > 0.68 && m.color.b > 0.68;
+        result = tuneStandard(
+          m,
+          isBrightUntextured
+            ? { roughness: Math.max(m.roughness ?? 0.34, 0.34), envMapIntensity: 0.72 }
+            : { roughness: Math.min(m.roughness ?? 0.35, 0.40), envMapIntensity: Math.max(m.envMapIntensity ?? 1.0, 1.35) }
+        );
+      }
+
       if (result && result.isMeshStandardMaterial) {
-        applyTextureAnisotropy(result, maxAnisotropy);
+        for (const slot of TEXTURE_SLOTS) {
+          const tex = result[slot];
+          if (tex && tex.isTexture) tex.anisotropy = targetAniso;
+        }
       }
       matCache.set(m.uuid, result);
       return result;
