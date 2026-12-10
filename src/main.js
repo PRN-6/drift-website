@@ -501,8 +501,14 @@ async function init() {
     // Minimal HUD readout
     telSpeed.textContent = String(playerPhysics.speedKmh);
     telSlip.textContent = Math.abs(leadTel.yawDeg).toFixed(1);
-    driftBadge.textContent = playerPhysics.isDrifting ? "TANDEM DRIFT" : velSpeed > 1.5 ? "CRUISING" : "READY";
-    driftBadge.classList.toggle("drifting", playerPhysics.isDrifting);
+    driftBadge.textContent = playerPhysics.isDrifting
+      ? "TANDEM DRIFT"
+      : velSpeed > 1.5
+      ? "CRUISING"
+      : chaseAI.isDrifting
+      ? "DONUT SHOW"
+      : "READY";
+    driftBadge.classList.toggle("drifting", playerPhysics.isDrifting || chaseAI.isDrifting);
 
     composer.render();
   }
