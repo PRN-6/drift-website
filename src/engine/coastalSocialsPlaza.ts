@@ -25,35 +25,43 @@ export interface CoastalSocialsController {
 
 interface SocialPlazaEntry extends CoastalSocialActive {
   phiDeg: number;
-  accent: number;
   meshKey?: string;
 }
 
 const SOCIAL_ENTRIES: SocialPlazaEntry[] = [
-  { id: "github", platform: "GITHUB", handle: "@PRN-6", href: "https://github.com/PRN-6", phiDeg: 165, accent: 0x3b4254, meshKey: "socialGithub" },
-  { id: "linkedin", platform: "LINKEDIN", handle: "prinson-nazareth", href: "https://www.linkedin.com/in/prinson-nazareth/", phiDeg: 135, accent: 0x5c7ea6, meshKey: "socialLinkedin" },
-  { id: "leetcode", platform: "LEETCODE", handle: "yfopwwimmb", href: "https://leetcode.com/u/yfopwwimmb/", phiDeg: 105, accent: 0xd99b38 },
-  { id: "hackerrank", platform: "HACKERRANK", handle: "prinsonroyal2", href: "https://www.hackerrank.com/profile/prinsonroyal2", phiDeg: 75, accent: 0x3c9d6e },
-  { id: "x", platform: "X / TWITTER", handle: "@leozodiac66", href: "https://x.com/leozodiac66", phiDeg: 45, accent: 0x4b4658, meshKey: "socialX" },
-  { id: "email", platform: "EMAIL", handle: "prinsonroyal1@gmail.com", href: "mailto:prinsonroyal1@gmail.com", phiDeg: 15, accent: 0xc25444, meshKey: "socialMail" },
+  { id: "github", platform: "GITHUB", handle: "@PRN-6", href: "https://github.com/PRN-6", phiDeg: 165, meshKey: "socialGithub" },
+  { id: "linkedin", platform: "LINKEDIN", handle: "prinson-nazareth", href: "https://www.linkedin.com/in/prinson-nazareth/", phiDeg: 135, meshKey: "socialLinkedin" },
+  { id: "leetcode", platform: "LEETCODE", handle: "yfopwwimmb", href: "https://leetcode.com/u/yfopwwimmb/", phiDeg: 105 },
+  { id: "hackerrank", platform: "HACKERRANK", handle: "prinsonroyal2", href: "https://www.hackerrank.com/profile/prinsonroyal2", phiDeg: 75 },
+  { id: "x", platform: "X / TWITTER", handle: "@leozodiac66", href: "https://x.com/leozodiac66", phiDeg: 45, meshKey: "socialX" },
+  { id: "email", platform: "EMAIL", handle: "prinsonroyal1@gmail.com", href: "mailto:prinsonroyal1@gmail.com", phiDeg: 15, meshKey: "socialMail" },
 ];
+
+// Matches the exact UV swatch (0.421, 0.5) on folio-2025 palette.png used by all extracted social sculptures.
+function applySocialPaletteUv(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const count = geo.getAttribute("position").count;
+  const uvs = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    uvs[i * 2] = 0.421;
+    uvs[i * 2 + 1] = 0.5;
+  }
+  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  return geo;
+}
 
 function buildFallbackCodingSculpture(
   id: "leetcode" | "hackerrank",
-  accent: number,
   font: ReturnType<FontLoader["parse"]>,
-  ivoryMat: THREE.Material,
-  geometries: THREE.BufferGeometry[],
-  materials: THREE.Material[]
+  paletteMat: THREE.Material,
+  geometries: THREE.BufferGeometry[]
 ): THREE.Group {
   const g = new THREE.Group();
-  const accentMat = new THREE.MeshLambertMaterial({ color: accent });
-  materials.push(accentMat);
   const extrudeOpts = { depth: 0.24, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.02, bevelSegments: 1, curveSegments: 4 };
 
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, y = 0, z = 0, rz = 0) => {
+  const add = (geo: THREE.BufferGeometry, y = 0, z = 0, rz = 0) => {
+    applySocialPaletteUv(geo);
     geometries.push(geo);
-    const m = new THREE.Mesh(geo, mat);
+    const m = new THREE.Mesh(geo, paletteMat);
     m.castShadow = m.receiveShadow = true;
     m.position.set(0, y, z);
     if (rz) m.rotation.z = rz;
@@ -71,28 +79,38 @@ function buildFallbackCodingSculpture(
     bracket.closePath();
     const leftGeo = new THREE.ExtrudeGeometry(bracket, extrudeOpts);
     leftGeo.translate(-0.22, 0.62, -0.12);
-    add(leftGeo, accentMat);
+    add(leftGeo);
     const rightGeo = leftGeo.clone();
     rightGeo.rotateY(Math.PI);
-    add(rightGeo, accentMat);
-    add(new THREE.BoxGeometry(0.16, 0.72, 0.24), ivoryMat, 0.62, 0, -0.28);
+    add(rightGeo);
+    add(new THREE.BoxGeometry(0.16, 0.72, 0.24), 0.62, 0, -0.28);
   } else {
-    const hex = new THREE.Shape();
-    for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI) / 3 + Math.PI / 6;
-      const px = Math.cos(a) * 0.58, py = Math.sin(a) * 0.58;
-      if (i === 0) hex.moveTo(px, py);
-      else hex.lineTo(px, py);
-    }
-    hex.closePath();
-    const hexGeo = new THREE.ExtrudeGeometry(hex, extrudeOpts);
-    hexGeo.translate(0, 0.62, -0.12);
-    add(hexGeo, accentMat);
-    const hGeo = new TextGeometry("H", { font, size: 0.52, depth: 0.12, curveSegments: 3, bevelEnabled: false });
+    const hexPts = (radius: number) =>
+      Array.from({ length: 6 }, (_, i) => {
+        const a = (i * Math.PI) / 3 + Math.PI / 6;
+        return new THREE.Vector2(Math.cos(a) * radius, Math.sin(a) * radius);
+      });
+    // Stepped outer frame + recessed core + symmetrical raised "H" so relief stays sharp in 360° spin.
+    const frameShape = new THREE.Shape(hexPts(0.62));
+    frameShape.holes.push(new THREE.Path(hexPts(0.47).reverse()));
+    const frameGeo = new THREE.ExtrudeGeometry(frameShape, {
+      depth: 0.26, bevelEnabled: true, bevelThickness: 0.022, bevelSize: 0.018, bevelSegments: 1,
+    });
+    frameGeo.translate(0, 0.64, -0.13);
+    add(frameGeo);
+
+    const coreShape = new THREE.Shape(hexPts(0.49));
+    const coreGeo = new THREE.ExtrudeGeometry(coreShape, { depth: 0.14, bevelEnabled: false });
+    coreGeo.translate(0, 0.64, -0.07);
+    add(coreGeo);
+
+    const hGeo = new TextGeometry("H", {
+      font, size: 0.50, depth: 0.28, curveSegments: 3, bevelEnabled: true, bevelThickness: 0.018, bevelSize: 0.014, bevelSegments: 1,
+    });
     hGeo.computeBoundingBox();
     const hb = hGeo.boundingBox!;
-    hGeo.translate(-(hb.min.x + hb.max.x) * 0.5, 0.62 - (hb.min.y + hb.max.y) * 0.5, 0.12);
-    add(hGeo, ivoryMat);
+    hGeo.translate(-(hb.min.x + hb.max.x) * 0.5, 0.64 - (hb.min.y + hb.max.y) * 0.5, -(hb.min.z + hb.max.z) * 0.5);
+    add(hGeo);
   }
   return g;
 }
@@ -136,11 +154,10 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
   paletteTex.magFilter = THREE.NearestFilter;
   const paletteMat = new THREE.MeshLambertMaterial({ map: paletteTex, side: THREE.DoubleSide });
 
-  const ivoryMat = new THREE.MeshLambertMaterial({ color: 0xf5efe8 });
   const charcoalMat = new THREE.MeshLambertMaterial({ color: 0x2b2936 });
   const diamondRimMat = new THREE.MeshBasicMaterial({ color: 0x2a242c });
   const lanternAmberMat = new THREE.MeshBasicMaterial({ color: 0xffb945 });
-  materials.push(paletteMat, ivoryMat, charcoalMat, diamondRimMat, lanternAmberMat);
+  materials.push(paletteMat, charcoalMat, diamondRimMat, lanternAmberMat);
 
   const diamondOuterGeo = new THREE.PlaneGeometry(1.16, 1.16);
   diamondOuterGeo.rotateX(-Math.PI / 2);
@@ -163,6 +180,8 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
     plinthX: number;
     plinthZ: number;
     baseYaw: number;
+    spinYaw: number;
+    activeBlend: number;
     sculptBaseY: number;
   }> = [];
 
@@ -183,6 +202,7 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
     const sculptBaseY = gy + 0.48;
     const holder = new THREE.Group();
     holder.position.set(px, sculptBaseY, pz);
+    holder.rotation.order = "YXZ";
     holder.rotation.y = faceYaw;
     group.add(holder);
 
@@ -211,6 +231,8 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
       plinthX: px,
       plinthZ: pz,
       baseYaw: faceYaw,
+      spinYaw: faceYaw + items.length * 0.55,
+      activeBlend: 0,
       sculptBaseY,
     });
   }
@@ -288,7 +310,7 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
           }
           it.holder.add(m);
         } else if (it.entry.id === "leetcode" || it.entry.id === "hackerrank") {
-          const custom = buildFallbackCodingSculpture(it.entry.id, it.entry.accent, font, ivoryMat, geometries, materials);
+          const custom = buildFallbackCodingSculpture(it.entry.id, font, paletteMat, geometries);
           custom.name = `FolioSocialSculpture_${it.entry.id}`;
           it.holder.add(custom);
         }
@@ -358,6 +380,9 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
 
   let lastActiveId: SocialId | null = null;
   let lastResult: CoastalSocialActive | null = null;
+  let prevTimeSec = -1;
+  const padRestColor = new THREE.Color(0xfbf5ec);
+  const padActiveColor = new THREE.Color(0xffd770);
 
   return {
     group,
@@ -371,6 +396,10 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
       href: it.entry.href,
     })),
     step(timeSec: number, carX: number, carZ: number): CoastalSocialActive | null {
+      const dt = prevTimeSec < 0 ? 0.016 : Math.min(0.08, Math.max(0, timeSec - prevTimeSec));
+      prevTimeSec = timeSec;
+      const damp = 1 - Math.exp(-10 * dt);
+
       let best: typeof items[number] | null = null;
       let bestDistSq = 2.25 * 2.25;
 
@@ -383,18 +412,35 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
           bestDistSq = d2;
           best = it;
         }
-        const bob = Math.sin(timeSec * 1.9 + i * 0.9) * 0.035;
-        it.holder.position.y = it.sculptBaseY + bob;
-        it.holder.rotation.y = it.baseYaw + Math.sin(timeSec * 1.1 + i * 1.2) * 0.14;
-        it.padGroup.scale.setScalar(1);
-        it.padFillMat.color.setHex(0xfbf5ec);
+      }
+
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const isActive = it === best;
+        it.activeBlend += ((isActive ? 1 : 0) - it.activeBlend) * damp;
+        const a = it.activeBlend;
+
+        const phase = i * 1.05;
+        const idleBob = timeSec > 0 ? 0.22 + Math.sin(timeSec * 2.1 + phase) * 0.11 : 0;
+        const activeLift = a * (0.28 + Math.sin(timeSec * 4.4) * 0.06);
+        it.holder.position.y = it.sculptBaseY + idleBob + activeLift;
+
+        if (dt > 0) {
+          it.spinYaw += dt * (0.9 + a * 2.3);
+        } else if (timeSec === 0) {
+          it.spinYaw = it.baseYaw;
+        }
+        it.holder.rotation.y = it.spinYaw;
+        it.holder.rotation.z = timeSec > 0 ? Math.sin(timeSec * 1.85 + phase) * (0.065 + a * 0.04) : 0;
+        it.holder.rotation.x = timeSec > 0 ? Math.cos(timeSec * 1.55 + phase * 0.8) * (0.045 + a * 0.025) : 0;
+        it.holder.scale.setScalar(1 + a * (0.16 + 0.03 * Math.sin(timeSec * 4.8)));
+
+        const padPulse = timeSec > 0 ? 0.045 * Math.sin(timeSec * 2.9 + i * 0.85) : 0;
+        it.padGroup.scale.setScalar(1 + padPulse + a * 0.22);
+        it.padFillMat.color.copy(padRestColor).lerp(padActiveColor, a);
       }
 
       if (best) {
-        best.holder.position.y = best.sculptBaseY + 0.18 + Math.sin(timeSec * 4.5) * 0.04;
-        best.holder.rotation.y = best.baseYaw + Math.sin(timeSec * 2.8) * 0.35;
-        best.padGroup.scale.setScalar(1.22);
-        best.padFillMat.color.setHex(0xffd770);
         if (lastActiveId !== best.entry.id) {
           lastActiveId = best.entry.id;
           lastResult = {

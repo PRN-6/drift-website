@@ -205,7 +205,7 @@
   border: solid transparent; border-width: 8px 6px 0; border-top-color: #ffdf9d;
 }
 .island-pin:is(:focus-visible,:hover) { background: #ffdf9d; color: #35222c; z-index: 1; }
-.map-truck { position: absolute; width: clamp(23px, 4vw, 40px); pointer-events: none; }
+.map-truck { position: absolute; width: clamp(26px, 4.5vw, 44px); pointer-events: none; }
 .island-map .map-help { margin: 12px 4px 0; text-align: center; color: #f0d7bf; }
 @media (pointer: coarse), (max-width: 767px), (max-height: 519px) {
   .map-trigger { right: max(62px, calc(env(safe-area-inset-right) + 62px)); top: max(12px, env(safe-area-inset-top)); }
