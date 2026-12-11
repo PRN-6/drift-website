@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { bankDistance, groundHeight, trailDistance } from "./coastalLayout.ts";
 import { nearCoastalProp } from "./coastalPropSites.ts";
-import { rallyBumps, rallyHalfWidth, rallyLine, rallyRamps } from "./coastalRally.ts";
+import { rallyBumps, rallyHalfWidth, rallyLine, rallyPits, rallyRamps } from "./coastalRally.ts";
 
 const red = 0xf44224, white = 0xfff5d9, black = 0x252335, yellow = 0xffb619;
 const up = new THREE.Vector3(0, 1, 0);
@@ -124,6 +124,30 @@ export function addRallyMarkers(scene: THREE.Scene) {
       post(sp, 1.38, yellow);
       box(sp.clone().add(new THREE.Vector3(0, 1.15, 0)), 0.15, 0.38, 0.52, black, yaw);
       box(sp.clone().add(new THREE.Vector3(0, 1.18, 0)), 0.17, 0.22, 0.22, yellow, yaw, Math.PI / 4);
+    }
+    // Checkered takeoff lip threshold plank embedded across the muddy crest
+    const plankCount = 8;
+    const spanW = (r.halfWidth - 0.18) * 2;
+    for (let k = 0; k < plankCount; k++) {
+      const lat = ((k + 0.5) / plankCount - 0.5) * spanW;
+      const lx = r.x + r.tx * (r.crestLen * 0.45) + rx * lat;
+      const lz = r.z + r.tz * (r.crestLen * 0.45) + rz * lat;
+      box(
+        new THREE.Vector3(lx, groundHeight(lx, lz) + 0.015, lz),
+        0.24,
+        0.07,
+        spanW / plankCount + 0.02,
+        k % 2 ? white : red,
+        yaw
+      );
+    }
+  }
+  for (let i = 0; i < rallyPits.length; i += 2) {
+    const pit = rallyPits[i];
+    const px = pit.x + (pit.radius + 1.05);
+    const pz = pit.z;
+    if (!nearCoastalProp(px, pz, 0.35) && trailDistance(px, pz) < 2.2) {
+      post(new THREE.Vector3(px, groundHeight(px, pz), pz), 0.92, yellow);
     }
   }
   for (const b of rallyBumps) {

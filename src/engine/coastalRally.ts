@@ -120,33 +120,92 @@ function stationFrame(index: number, lateralOffset = 0) {
 }
 
 export const rallyRamps: RallyRamp[] = [
-  { ...stationFrame(15), entryLen: 4.8, crestLen: 0.7, dropLen: 1.5, halfWidth: 2.25, height: 1.18 },
-  { ...stationFrame(154), entryLen: 5.2, crestLen: 0.75, dropLen: 1.7, halfWidth: 2.35, height: 1.32 },
-  { ...stationFrame(382), entryLen: 5.2, crestLen: 0.75, dropLen: 1.7, halfWidth: 2.35, height: 1.30 },
-  { ...stationFrame(490), entryLen: 5.0, crestLen: 0.7, dropLen: 1.6, halfWidth: 2.25, height: 1.24 },
+  { ...stationFrame(16), entryLen: 4.5, crestLen: 0.36, dropLen: 0.85, halfWidth: 2.35, height: 1.48 },
+  { ...stationFrame(92), entryLen: 4.8, crestLen: 0.38, dropLen: 0.9, halfWidth: 2.4, height: 1.62 },
+  { ...stationFrame(154), entryLen: 5.0, crestLen: 0.4, dropLen: 0.9, halfWidth: 2.45, height: 1.68 },
+  { ...stationFrame(276), entryLen: 4.8, crestLen: 0.38, dropLen: 0.88, halfWidth: 2.4, height: 1.58 },
+  { ...stationFrame(382), entryLen: 5.0, crestLen: 0.4, dropLen: 0.9, halfWidth: 2.45, height: 1.66 },
+  { ...stationFrame(486), entryLen: 4.8, crestLen: 0.38, dropLen: 0.88, halfWidth: 2.35, height: 1.56 },
 ];
 
 export const rallyPits: RallyPitHole[] = [
-  { ...stationFrame(56, -1.12), radius: 1.95, depth: 0.44 },
-  { ...stationFrame(61, 1.05), radius: 2.05, depth: 0.48 },
-  { ...stationFrame(186, -1.0), radius: 2.05, depth: 0.48 },
-  { ...stationFrame(192, 1.02), radius: 2.1, depth: 0.46 },
-  { ...stationFrame(356, 1.05), radius: 2.1, depth: 0.50 },
-  { ...stationFrame(363, -1.02), radius: 1.95, depth: 0.45 },
-  { ...stationFrame(556, 1.05), radius: 2.05, depth: 0.48 },
-  { ...stationFrame(562, -1.02), radius: 1.95, depth: 0.44 },
+  { ...stationFrame(52, -1.08), radius: 2.05, depth: 0.56 },
+  { ...stationFrame(57, 1.05), radius: 2.15, depth: 0.62 },
+  { ...stationFrame(134, 1.04), radius: 2.1, depth: 0.58 },
+  { ...stationFrame(140, -1.02), radius: 2.2, depth: 0.64 },
+  { ...stationFrame(186, -1.02), radius: 2.15, depth: 0.62 },
+  { ...stationFrame(192, 1.04), radius: 2.2, depth: 0.60 },
+  { ...stationFrame(299, -1.05), radius: 2.15, depth: 0.60 },
+  { ...stationFrame(305, 1.02), radius: 2.1, depth: 0.58 },
+  { ...stationFrame(353, 1.05), radius: 2.2, depth: 0.64 },
+  { ...stationFrame(358, -1.02), radius: 2.05, depth: 0.56 },
+  { ...stationFrame(554, 1.05), radius: 2.15, depth: 0.62 },
+  { ...stationFrame(561, -1.02), radius: 2.05, depth: 0.56 },
 ];
 
 export const rallyBumps: RallyBumpSection[] = [
-  { ...stationFrame(88), count: 4, wavelength: 3.6, halfWidth: 2.45, amp: 0.31 },
-  { ...stationFrame(312), count: 5, wavelength: 3.6, halfWidth: 2.55, amp: 0.34 },
-  { ...stationFrame(432), count: 4, wavelength: 3.5, halfWidth: 2.45, amp: 0.30 },
+  { ...stationFrame(82), count: 4, wavelength: 3.5, halfWidth: 2.5, amp: 0.36 },
+  { ...stationFrame(208), count: 5, wavelength: 3.6, halfWidth: 2.55, amp: 0.38 },
+  { ...stationFrame(316), count: 5, wavelength: 3.6, halfWidth: 2.55, amp: 0.40 },
+  { ...stationFrame(432), count: 5, wavelength: 3.5, halfWidth: 2.5, amp: 0.38 },
+  { ...stationFrame(520), count: 4, wavelength: 3.5, halfWidth: 2.5, amp: 0.36 },
 ];
 
 export interface RallyFeatureSample {
   height: number;
   mud: number;
   puddle: number;
+}
+
+export interface RallyRampSample {
+  ramp: RallyRamp;
+  along: number;
+  across: number;
+  shoulder: number;
+  height: number;
+  slopeAlong: number;
+  atLaunchLip: boolean;
+}
+
+export function rallyRampAt(x: number, z: number): RallyRampSample | null {
+  for (let i = 0; i < rallyRamps.length; i++) {
+    const r = rallyRamps[i];
+    const dx = x - r.x;
+    const dz = z - r.z;
+    if (dx * dx + dz * dz > 72) continue;
+    const along = dx * r.tx + dz * r.tz;
+    const endX = r.crestLen + r.dropLen;
+    if (along < -r.entryLen - 0.5 || along > endX + 0.6) continue;
+    const across = Math.abs(-dx * r.tz + dz * r.tx);
+    if (across > r.halfWidth + 0.45) continue;
+
+    const shoulder = 1 - smooth(across, r.halfWidth - 0.38, r.halfWidth + 0.45);
+    let profile = 0;
+    let slopeAlong = 0;
+    if (along >= -r.entryLen && along < 0) {
+      const u = (along + r.entryLen) / r.entryLen;
+      profile = r.height * (0.28 * u + 0.72 * u * u);
+      slopeAlong = (r.height / r.entryLen) * (0.28 + 1.44 * u);
+    } else if (along >= 0 && along <= r.crestLen) {
+      profile = r.height;
+      // Preserve positive exit momentum across the tight crest lip so vehicles launch instead of nosing down
+      slopeAlong = (r.height / r.entryLen) * 1.48;
+    } else if (along > r.crestLen && along <= endX) {
+      const dropU = (along - r.crestLen) / r.dropLen;
+      profile = r.height * (1 - smooth(dropU, 0, 1));
+      slopeAlong = -(r.height / r.dropLen) * 6 * dropU * (1 - dropU);
+    }
+    return {
+      ramp: r,
+      along,
+      across,
+      shoulder,
+      height: profile * shoulder,
+      slopeAlong: slopeAlong * shoulder,
+      atLaunchLip: shoulder > 0.35 && along >= -0.25 && along <= r.crestLen + r.dropLen * 0.65,
+    };
+  }
+  return null;
 }
 
 export function rallyFeatureAt(x: number, z: number): RallyFeatureSample {
@@ -158,12 +217,12 @@ export function rallyFeatureAt(x: number, z: number): RallyFeatureSample {
     const r = rallyRamps[i];
     const dx = x - r.x;
     const dz = z - r.z;
-    if (dx * dx + dz * dz > 64) continue;
+    if (dx * dx + dz * dz > 76) continue;
     const along = dx * r.tx + dz * r.tz;
     const endX = r.crestLen + r.dropLen;
-    if (along < -r.entryLen - 0.8 || along > endX + 1.4) continue;
+    if (along < -r.entryLen - 2.0 || along > endX + 2.6) continue;
     const across = Math.abs(-dx * r.tz + dz * r.tx);
-    if (across > r.halfWidth + 0.7) continue;
+    if (across > r.halfWidth + 0.8) continue;
 
     const shoulder = 1 - smooth(across, r.halfWidth - 0.45, r.halfWidth + 0.65);
     let profile = 0;
@@ -177,8 +236,9 @@ export function rallyFeatureAt(x: number, z: number): RallyFeatureSample {
     }
     height += profile * shoulder;
 
-    const mudFadeIn = smooth(along, -r.entryLen - 0.8, -r.entryLen + 0.8);
-    const mudFadeOut = 1 - smooth(along, endX, endX + 1.4);
+    // Make the ramp face + approach & landing apron noticeably muddy
+    const mudFadeIn = smooth(along, -r.entryLen - 2.0, -r.entryLen + 0.4);
+    const mudFadeOut = 1 - smooth(along, endX + 0.3, endX + 2.6);
     const rampMud = shoulder * mudFadeIn * mudFadeOut;
     if (rampMud > mud) mud = rampMud;
   }
@@ -194,12 +254,12 @@ export function rallyFeatureAt(x: number, z: number): RallyFeatureSample {
     if (normR >= 1.18) continue;
 
     const bowl = -p.depth * (1 - smooth(normR, 0.22, 0.86));
-    const rim = 0.08 * (1 - smooth(Math.abs(normR - 0.90), 0, 0.22));
+    const rim = 0.12 * (1 - smooth(Math.abs(normR - 0.90), 0, 0.22));
     height += bowl + rim;
 
-    const craterMud = 1 - smooth(normR, 0.68, 1.15);
+    const craterMud = 1 - smooth(normR, 0.72, 1.22);
     if (craterMud > mud) mud = craterMud;
-    const centerWet = 1 - smooth(normR, 0.35, 0.74);
+    const centerWet = 1 - smooth(normR, 0.35, 0.82);
     if (centerWet > puddle) puddle = centerWet;
   }
 
@@ -220,6 +280,10 @@ export function rallyFeatureAt(x: number, z: number): RallyFeatureSample {
       (1 - smooth(across, b.halfWidth - 0.55, b.halfWidth + 0.55));
     const wave = Math.sin((along / b.wavelength) * Math.PI * 2 + Math.PI * 0.5);
     height += b.amp * (wave > 0 ? wave : wave * 0.35) * env;
+    if (wave < -0.15) {
+      const troughMud = env * (-wave - 0.15) * 0.65;
+      if (troughMud > mud) mud = troughMud;
+    }
   }
 
   return { height, mud, puddle };

@@ -1321,7 +1321,7 @@ export function setupCarRig(
 
       bodyPivot.rotation.set(-frameData.pitchRad, 0, -frameData.rollRad);
       const aoMat = contactShadow.material as THREE.MeshBasicMaterial;
-      aoMat.opacity = frameData.airborne ? 0.0 : Math.max(0.0, 0.92 * (1.0 - frameData.pos[1] * 0.25));
+      aoMat.opacity = frameData.airborne ? 0.0 : Math.max(0.0, 0.92 * (1.0 - Math.max(0, frameData.pos[1]) * 0.14));
 
       for (const w of Object.values(wheels)) {
         if (!w) continue;

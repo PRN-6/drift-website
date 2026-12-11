@@ -7,7 +7,8 @@ import { setupCarRig } from "./carRig.ts";
 import { bankDistance, coast, groundHeight, meadow, mudBogAt, trailDistance } from "./coastalLayout.ts";
 import { SkidMarkSystem } from "./skidMarks.ts";
 import { DriftSmokeSystem } from "./smokeSystem.ts";
-import { rallyAt, rallyFeatureAt } from "./coastalRally.ts";
+import { MudSplashSystem } from "./mudSplashSystem.ts";
+import { rallyAt, rallyFeatureAt, rallyRampAt } from "./coastalRally.ts";
 
 export const spawn = { x: 0.2, z: -4.6, heading: Math.PI / 2 };
 
@@ -59,10 +60,11 @@ export function createCoastalDriver(
     shadowColor: 0x76b8c4,
   });
   const mudSplash = new DriftSmokeSystem(scene, 200, {
-    groundHeight,
-    sunColor: 0x7c5634,
-    shadowColor: 0x382312,
+    groundHeight: surfaceElevation,
+    sunColor: 0x76502d,
+    shadowColor: 0x331e0e,
   });
+  const mudChunks = new MudSplashSystem(scene, surfaceElevation, 360);
   const cars: [CarRig, CarTelemetry][] = [];
   const splashCars: [CarRig, CarTelemetry][] = [];
   const mudCars: [CarRig, CarTelemetry][] = [];
@@ -80,9 +82,23 @@ export function createCoastalDriver(
   let airY = groundHeight(spawn.x, spawn.z);
   let airVy = 0;
   let prevGroundY = airY;
-  let groundedUpVy = 0;
+  let prevCenterY = airY;
+  let prevFrontY = airY;
+  let prevRampHeight = 0;
+  let rampChargeVy = 0;
+  let whoopChargeVy = 0;
+  let rampLaunchCooldown = 0;
+  let suspY = 0;
+  let suspVy = 0;
+  let pitchShock = 0;
+  let pitchShockVel = 0;
+  let rollShock = 0;
+  let rollShockVel = 0;
+  let prevPitPuddle = 0;
+  let wasInSplashZone = false;
   let airborne = false;
   let dropBounce = false;
+  let skyDropping = false;
   let visible = true;
 
   function travel(x: number, z: number, heading: number) {
@@ -92,13 +108,28 @@ export function createCoastalDriver(
     airY = groundY;
     airVy = 0;
     prevGroundY = groundY;
-    groundedUpVy = 0;
+    prevCenterY = groundY;
+    prevFrontY = groundY;
+    prevRampHeight = 0;
+    rampChargeVy = 0;
+    whoopChargeVy = 0;
+    rampLaunchCooldown = 0;
+    suspY = 0;
+    suspVy = 0;
+    pitchShock = 0;
+    pitchShockVel = 0;
+    rollShock = 0;
+    rollShockVel = 0;
+    prevPitPuddle = 0;
+    wasInSplashZone = false;
     airborne = false;
     dropBounce = false;
+    skyDropping = false;
     rig?.applyTelemetry(car.toTelemetry());
     smoke.clear();
     waterSplash.clear();
     mudSplash.clear();
+    mudChunks.clear();
   }
 
   function triggerSkyDrop(dropHeight = 17.5) {
@@ -108,9 +139,22 @@ export function createCoastalDriver(
     airY = groundY + dropHeight;
     airVy = -6.5;
     prevGroundY = groundY;
-    groundedUpVy = 0;
+    prevCenterY = groundY;
+    prevFrontY = groundY;
+    prevRampHeight = 0;
+    rampChargeVy = 0;
+    whoopChargeVy = 0;
+    rampLaunchCooldown = 0;
+    suspY = 0;
+    suspVy = 0;
+    pitchShock = 0;
+    pitchShockVel = 0;
+    rollShock = 0;
+    rollShockVel = 0;
     airborne = true;
     dropBounce = true;
+    skyDropping = true;
+    car.isAirborne = true;
     car.pos.y = airY;
     if (rig) {
       rig.root.visible = true;
@@ -169,16 +213,30 @@ export function createCoastalDriver(
       const featStep = rallyFeatureAt(car.pos.x, car.pos.z);
       const mudStep = mudBogAt(car.pos.x, car.pos.z);
       const mud = Math.max(mudStep.mudMask, stage.mud, featStep.mud);
-      const grip = airborne ? 0.08 : 1 - mud * 0.22;
-      car.update(stepDt, input, undefined, grip);
+      const grip = airborne ? 0.08 : 1 - mud * 0.24 - featStep.puddle * 0.14;
+      car.isAirborne = airborne;
+      car.update(stepDt, input, undefined, grip, true);
       if (!airborne && bankStep < 0) {
         const submerge = THREE.MathUtils.clamp(-bankStep / 1.4, 0, 1);
         const resistance = THREE.MathUtils.lerp(0.26, 1, THREE.MathUtils.smoothstep(stage.edge, 0, 3));
         const waterDrag = Math.exp(-submerge * resistance * (0.95 + 0.08 * car.vel.length()) * stepDt);
         car.vel.multiplyScalar(waterDrag);
       } else if (!airborne && (mud > 0 || featStep.puddle > 0)) {
-        const dragCoeff = mud * (0.14 + 0.009 * car.vel.length()) + Math.max(mudStep.wetZone, featStep.puddle * 0.72) * 0.56;
+        const pitDrag = featStep.puddle * 1.45;
+        const dragCoeff = mud * (0.14 + 0.009 * car.vel.length()) + Math.max(mudStep.wetZone, featStep.puddle * 0.72) * 0.62 + pitDrag;
         car.vel.multiplyScalar(Math.exp(-dragCoeff * stepDt));
+      }
+      if (!airborne && (featStep.puddle > 0.08 || Math.abs(featStep.height) > 0.06)) {
+        const sfx = Math.sin(car.heading), sfz = Math.cos(car.heading);
+        const leftH = rallyFeatureAt(car.pos.x + sfz * 0.82, car.pos.z - sfx * 0.82).height;
+        const rightH = rallyFeatureAt(car.pos.x - sfz * 0.82, car.pos.z + sfx * 0.82).height;
+        const sideDiff = leftH - rightH;
+        const spd = car.vel.length();
+        if (Math.abs(sideDiff) > 0.04 && spd > 2.2) {
+          // Asymmetric pothole or berm drop kicks steering & body roll
+          car.yawRate += THREE.MathUtils.clamp(sideDiff, -0.45, 0.45) * Math.min(18, spd) * 0.36 * stepDt;
+          rollShockVel -= THREE.MathUtils.clamp(sideDiff, -0.45, 0.45) * Math.min(20, spd) * 0.42 * stepDt;
+        }
       }
       if (dynamicProps) {
         maxImpact = Math.max(maxImpact, dynamicProps.stepDynamic(stepDt, car));
@@ -200,7 +258,7 @@ export function createCoastalDriver(
       }
     }
 
-    // Sample across the wheelbase and track so a single tuft or bump cannot tip the whole car.
+    // Sample across the wheelbase and track plus axle centers for crisp ramp launch & pothole feel
     const { x, z } = car.pos;
     const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
     const wheelbase = 2.86, track = 1.6;
@@ -208,29 +266,87 @@ export function createCoastalDriver(
       surfaceElevation(x + fx * along + fz * across, z + fz * along - fx * across);
     const fl = height(wheelbase / 2, track / 2), fr = height(wheelbase / 2, -track / 2);
     const rl = height(-wheelbase / 2, track / 2), rr = height(-wheelbase / 2, -track / 2);
+    const fc = height(wheelbase / 2, 0);
+    const cc = surfaceElevation(x, z);
     const baseY = (fl + fr + rl + rr) / 4;
     const wetDepth = Math.max(0, -baseY);
     const wetFactor = THREE.MathUtils.clamp((wetDepth - 0.02) / 0.32, 0, 1);
     const waveBob = wetFactor > 0 ? Math.sin(elapsed * 2.6 + x * 0.25) * 0.032 * wetFactor : 0;
     const groundY = baseY + waveBob;
     const moveSpeed = car.vel.length();
+    const bank = bankDistance(x, z);
+    const stage = rallyAt(x, z);
+    const feat = rallyFeatureAt(x, z);
+    const rampNow = rallyRampAt(x, z);
+    const rampFront = rallyRampAt(x + fx * (wheelbase * 0.5), z + fz * (wheelbase * 0.5));
+    const bog = mudBogAt(x, z);
+    const mud = Math.max(bog.mudMask, feat.mud, stage.mud * THREE.MathUtils.smoothstep(bank, 0, 1.75));
+    const puddleMix = Math.max(bog.wetZone, feat.puddle);
     let landingBurst = 0;
 
     if (dt > 0) {
-      const groundVy = (groundY - prevGroundY) / dt;
+      rampLaunchCooldown = Math.max(0, rampLaunchCooldown - dt);
+      const groundDelta = groundY - prevGroundY;
+      const ccVy = (cc - prevCenterY) / dt;
+      const fcVy = (fc - prevFrontY) / dt;
       prevGroundY = groundY;
+      prevCenterY = cc;
+      prevFrontY = fc;
+
+      const rampClimbNow = rampNow
+        ? Math.max(0, (car.vel.x * rampNow.ramp.tx + car.vel.z * rampNow.ramp.tz) * rampNow.slopeAlong)
+        : 0;
+      const rampClimbFront = rampFront
+        ? Math.max(0, (car.vel.x * rampFront.ramp.tx + car.vel.z * rampFront.ramp.tz) * rampFront.slopeAlong)
+        : 0;
+      const activeRampClimb = Math.max(rampClimbNow, rampClimbFront * 0.9);
+      const isClimbingRamp = Boolean((rampNow && rampNow.slopeAlong > 0.04) || (rampFront && rampFront.slopeAlong > 0.04));
+
       if (!airborne) {
-        groundedUpVy += (THREE.MathUtils.clamp(groundVy, -1.5, 11.5) - groundedUpVy) * (1 - Math.exp(-26 * dt));
-        if ((groundedUpVy > 1.35 && groundVy < -0.5) || (airY > groundY + 0.09 && groundedUpVy > 1.15)) {
+        rampChargeVy = Math.max(
+          rampChargeVy * Math.exp((isClimbingRamp ? -0.6 : -2.6) * dt),
+          activeRampClimb,
+          rampNow ? Math.max(0, ccVy) : 0
+        );
+        whoopChargeVy = Math.max(whoopChargeVy * Math.exp(-3.4 * dt), ccVy, fcVy * 0.72);
+
+        const atRampLip = Boolean(rampNow?.atLaunchLip && rampChargeVy > 1.35 && moveSpeed > 5.0);
+        const passedRampCrest = Boolean(prevRampHeight > 0.45 && (!rampNow || rampNow.height < prevRampHeight - 0.05) && rampChargeVy > 1.3 && moveSpeed > 5.0);
+
+        if (rampLaunchCooldown <= 0 && (atRampLip || passedRampCrest)) {
           airborne = true;
-          airVy = Math.max(2.0, groundedUpVy * 1.1);
+          car.isAirborne = true;
+          airY = Math.max(airY, groundY, cc, fc) + 0.06;
+          airVy = THREE.MathUtils.clamp(rampChargeVy * 1.28, 3.8, 10.2);
+          pitchShockVel -= 1.65;
+          rampChargeVy = 0;
+          whoopChargeVy = 0;
+          rampLaunchCooldown = 0.5;
+        } else if (rampLaunchCooldown <= 0 && whoopChargeVy > 1.95 && ccVy < -0.55 && moveSpeed > 9.0) {
+          // Punchy mini-hop over high-speed whoop bump crests
+          airborne = true;
+          car.isAirborne = true;
+          airY = Math.max(airY, groundY, cc) + 0.04;
+          airVy = THREE.MathUtils.clamp(whoopChargeVy * 1.08, 2.2, 5.2);
+          pitchShockVel -= 1.05;
+          whoopChargeVy = 0;
+          rampLaunchCooldown = 0.25;
         } else {
-          airY = groundY;
+          // Suspension spring reacts when plunging into potholes or hitting whoop crests
+          if (Math.abs(groundDelta) > 0.005) {
+            suspY -= groundDelta * 0.72;
+            suspVy -= groundDelta * 4.5;
+            pitchShockVel += ((fl + fr - rl - rr) * 0.42 - pitchShock * 0.2) * dt * 28;
+          }
+          suspVy += (-76 * suspY - 11.5 * suspVy) * dt;
+          suspY = THREE.MathUtils.clamp(suspY + suspVy * dt, -0.18, 0.22);
+          airY = groundY + suspY;
           airVy = 0;
         }
       }
+
       if (airborne) {
-        airVy -= 20.5 * dt;
+        airVy -= 19.5 * dt;
         airY += airVy * dt;
         if (airY <= groundY) {
           if (dropBounce) {
@@ -240,25 +356,52 @@ export function createCoastalDriver(
             maxImpact = Math.max(maxImpact, 9.5);
             landingBurst = 1.0;
           } else {
-            const thud = Math.max(0, -airVy - 1.8);
+            const thud = Math.max(0, -airVy - 1.5);
             airY = groundY;
             airVy = 0;
             airborne = false;
-            groundedUpVy = 0;
+            skyDropping = false;
+            car.isAirborne = false;
+            suspY = -Math.min(0.14, thud * 0.018);
+            suspVy = -Math.min(3.8, thud * 0.44);
+            pitchShockVel += Math.min(3.2, thud * 0.42);
             if (thud > 0.3) {
-              maxImpact = Math.max(maxImpact, thud * 1.15);
+              car.vel.multiplyScalar(1 - Math.min(0.14, thud * 0.015));
+              maxImpact = Math.max(maxImpact, thud * 1.2);
               landingBurst = Math.min(1, thud * 0.16);
+              if (mud > 0.12 || puddleMix > 0.08 || wetFactor > 0.12) {
+                mudChunks.emitSplashBurst(x, groundY, z, car.vel.x, car.vel.z, Math.max(0.55, landingBurst), Math.max(0.5, puddleMix));
+              }
             }
           }
         }
       }
+
+      // Secondary chassis suspension pitch/roll spring solver
+      pitchShockVel += (-78 * pitchShock - 11.2 * pitchShockVel) * dt;
+      pitchShock = THREE.MathUtils.clamp(pitchShock + pitchShockVel * dt, -0.14, 0.14);
+      rollShockVel += (-84 * rollShock - 11.8 * rollShockVel) * dt;
+      rollShock = THREE.MathUtils.clamp(rollShock + rollShockVel * dt, -0.12, 0.12);
+
+      // Instant radial crater splash fountain when slamming into a water-filled pit or bog
+      const inSplashZone = puddleMix > 0.12;
+      if (!airborne && (!wasInSplashZone && inSplashZone && moveSpeed > 3.2 || (feat.puddle - prevPitPuddle > 0.24 && moveSpeed > 3.8))) {
+        mudChunks.emitSplashBurst(x, groundY, z, car.vel.x, car.vel.z, Math.min(1, 0.42 + moveSpeed * 0.045), 0.92);
+        suspVy -= 1.2;
+      }
+      wasInSplashZone = inSplashZone;
+      prevPitPuddle = feat.puddle;
+      prevRampHeight = rampNow?.height ?? 0;
     } else if (!airborne) {
       airY = groundY;
       prevGroundY = groundY;
+      prevCenterY = cc;
+      prevFrontY = fc;
+      prevRampHeight = rampNow?.height ?? 0;
     }
 
     if (airborne) {
-      const airSlope = THREE.MathUtils.clamp(airVy / Math.max(moveSpeed, 8), -0.42, 0.42);
+      const airSlope = THREE.MathUtils.clamp(airVy / Math.max(moveSpeed, 8), -0.42, 0.44);
       normal.set(-fx * airSlope, 1, -fz * airSlope).normalize();
     } else {
       const forwardSlope = (fl + fr - rl - rr) / (2 * wheelbase);
@@ -267,12 +410,10 @@ export function createCoastalDriver(
     }
     car.pos.y = airY;
     const telemetry = car.toTelemetry();
-    const bank = bankDistance(x, z);
-    const stage = rallyAt(x, z);
-    const feat = rallyFeatureAt(x, z);
+    telemetry.airborne = airborne;
+    telemetry.pitchRad = THREE.MathUtils.clamp(telemetry.pitchRad + pitchShock, -0.16, 0.16);
+    telemetry.rollRad = THREE.MathUtils.clamp(telemetry.rollRad + rollShock, -0.14, 0.14);
     const trail = trailDistance(x, z, stage);
-    const bog = mudBogAt(x, z);
-    const mud = Math.max(bog.mudMask, feat.mud, stage.mud * THREE.MathUtils.smoothstep(bank, 0, 1.75));
     const dryBlend = (1 - THREE.MathUtils.clamp(wetFactor * 1.45, 0, 1)) * (1 - mud * 0.9);
     const roadOrSand = Math.max(
       THREE.MathUtils.clamp(1 - meadow(x, z, bank, trail) * 0.85, 0, 1),
@@ -285,16 +426,29 @@ export function createCoastalDriver(
     const crashDust = maxImpact > 2.2 ? Math.min(0.85, maxImpact * 0.08) * dryBlend : 0;
     const landingDust = landingBurst > 0.1 ? landingBurst * 0.95 : 0;
     telemetry.smoke = Math.min(1, Math.max(driftDust, moveRoost, crashDust, landingDust));
-    const splashIntensity = airborne ? 0 : wetFactor * THREE.MathUtils.smoothstep(moveSpeed, 2.2, 13.5) * 0.52;
+    const splashIntensity = airborne ? 0 : wetFactor * THREE.MathUtils.smoothstep(moveSpeed, 1.8, 13.5) * 0.65;
     Object.assign(splashTel, telemetry);
     splashTel.smoke = splashIntensity;
-    const mudSplashSource = Math.max(bog.wetZone, feat.puddle * 0.9, mud * 0.65);
+    const mudSplashSource = Math.max(bog.wetZone, feat.puddle * 0.95, mud * 0.72);
     const mudRoostIntensity = airborne ? 0 : Math.min(1, Math.max(
-      mudSplashSource * THREE.MathUtils.smoothstep(moveSpeed, 1.8, 12.5) * 0.82,
-      landingBurst * mud * 0.95
+      mudSplashSource * THREE.MathUtils.smoothstep(moveSpeed, 1.2, 12.5) * 0.56,
+      landingBurst * mud * 0.92
     ));
     Object.assign(mudTel, telemetry);
     mudTel.smoke = mudRoostIntensity;
+
+    if (!airborne && mudSplashSource > 0.08 && moveSpeed >= 1.2) {
+      mudChunks.emitWheelSplash(
+        rig,
+        moveSpeed,
+        car.heading,
+        car.vel.x,
+        car.vel.z,
+        mudSplashSource * THREE.MathUtils.smoothstep(moveSpeed, 1.2, 12.5),
+        puddleMix,
+        dt
+      );
+    }
 
     if (wetFactor > 0.1 && !airborne) {
       // Splashing through clean lagoon water washes accumulated sand & mud off tires and bodywork
@@ -320,11 +474,12 @@ export function createCoastalDriver(
     smoke.update(dt, cars);
     waterSplash.update(dt, splashCars);
     mudSplash.update(dt, mudCars);
+    mudChunks.update(dt);
     return { respawned: false, impact: maxImpact };
   }
   return {
     position: car.pos, get heading() { return car.heading; }, ready, update, reset, travel, triggerSkyDrop,
-    isSkyDropping: () => dropBounce || (airborne && airY > groundHeight(car.pos.x, car.pos.z) + 1.4),
+    isSkyDropping: () => skyDropping,
     setVisible(next: boolean) { visible = next; if (rig) rig.root.visible = next; },
     dispose() {
       disposed = true;
@@ -332,6 +487,7 @@ export function createCoastalDriver(
       smoke.atlas.dispose();
       waterSplash.atlas.dispose();
       mudSplash.atlas.dispose();
+      mudChunks.dispose();
     }
   };
 }

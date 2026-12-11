@@ -210,7 +210,8 @@ function stepVehicleDynamics(
   targetWheelAngle: number,
   handbrake: boolean,
   opts: VehicleStepOptions,
-  ramps: RampDef[] = []
+  ramps: RampDef[] = [],
+  externalVertical = false
 ): void {
   const {
     mass = 1480,
@@ -368,81 +369,83 @@ function stepVehicleDynamics(
     state.speedKmh = Math.round(nextSpeed * 3.6);
   }
 
-  // Resolve 3D ramp surface deck vs solid rear/side hull & parabolic jump flight
-  let hit = ramps.length > 0 ? evaluateRampSurface(state.pos.x, state.pos.z, ramps) : null;
-  let canRideHit = Boolean(
-    hit &&
-      (wasOnRamp ||
-        (prevY >= hit.surfaceY - 0.35 &&
-          (prevY > 0.22 ||
-            (hit.lz < -hit.ramp.halfLength + 2.2 && Math.abs(hit.lx) <= hit.ramp.halfWidth - 0.42))))
-  );
+  if (!externalVertical) {
+    // Resolve 3D ramp surface deck vs solid rear/side hull & parabolic jump flight
+    let hit = ramps.length > 0 ? evaluateRampSurface(state.pos.x, state.pos.z, ramps) : null;
+    let canRideHit = Boolean(
+      hit &&
+        (wasOnRamp ||
+          (prevY >= hit.surfaceY - 0.35 &&
+            (prevY > 0.22 ||
+              (hit.lz < -hit.ramp.halfLength + 2.2 && Math.abs(hit.lx) <= hit.ramp.halfWidth - 0.42))))
+    );
 
-  if (ramps.length > 0 && !canRideHit) {
-    const wallHit = resolveCarRampWallCollision(state as unknown as SimCar, ramps, prevY, wasOnRamp);
-    if (wallHit > state.landingImpact) state.landingImpact = wallHit;
-    if (wallHit > 0) {
-      hit = evaluateRampSurface(state.pos.x, state.pos.z, ramps);
-      canRideHit = Boolean(
-        hit &&
-          prevY >= hit.surfaceY - 0.35 &&
-          (prevY > 0.22 ||
-            (hit.lz < -hit.ramp.halfLength + 2.2 && Math.abs(hit.lx) <= hit.ramp.halfWidth - 0.42))
-      );
-    }
-  }
-
-  const floorY = canRideHit && hit ? hit.surfaceY : 0;
-
-  if (!wasAirborne) {
-    if (canRideHit && hit) {
-      state.onRamp = true;
-      state.isAirborne = false;
-      state.pos.y = hit.surfaceY;
-      state.vy = state.vel.x * hit.slopeX + state.vel.z * hit.slopeZ;
-      state._surfaceNormal.lerp(hit.normal, clamp(16 * dt, 0, 1)).normalize();
-    } else if (wasOnRamp && prevY > 0.26) {
-      // Launched cleanly off the ramp lip or side edge!
-      state.isAirborne = true;
-      state.onRamp = false;
-      state.airTime = 0;
-      state.launchOriginX = state.pos.x;
-      state.launchOriginZ = state.pos.z;
-      state.vy -= JUMP_GRAVITY * dt;
-      state.pos.y = Math.max(0, prevY + state.vy * dt);
-    } else {
-      state.onRamp = false;
-      state.isAirborne = false;
-      state.pos.y = 0;
-      state.vy = 0;
-      state._surfaceNormal.lerp(UP, clamp(18 * dt, 0, 1)).normalize();
-    }
-  } else {
-    state.vy -= JUMP_GRAVITY * dt;
-    state.pos.y += state.vy * dt;
-    state.airTime += dt;
-
-    if (state.pos.y <= floorY) {
-      // Touchdown!
-      state.landingImpact = Math.max(state.landingImpact, Math.max(0, -state.vy));
-      const jumpDist = Math.hypot(state.pos.x - state.launchOriginX, state.pos.z - state.launchOriginZ);
-      if (state.airTime > 0.24 && jumpDist > 3.0) {
-        state.lastJumpDistance = Math.round(jumpDist);
-        state.landingFlashTimer = 2.2;
+    if (ramps.length > 0 && !canRideHit) {
+      const wallHit = resolveCarRampWallCollision(state as unknown as SimCar, ramps, prevY, wasOnRamp);
+      if (wallHit > state.landingImpact) state.landingImpact = wallHit;
+      if (wallHit > 0) {
+        hit = evaluateRampSurface(state.pos.x, state.pos.z, ramps);
+        canRideHit = Boolean(
+          hit &&
+            prevY >= hit.surfaceY - 0.35 &&
+            (prevY > 0.22 ||
+              (hit.lz < -hit.ramp.halfLength + 2.2 && Math.abs(hit.lx) <= hit.ramp.halfWidth - 0.42))
+        );
       }
-      state.pos.y = floorY;
-      state.isAirborne = false;
-      state.onRamp = Boolean(canRideHit && hit);
-      state.vy = state.onRamp && hit ? state.vel.x * hit.slopeX + state.vel.z * hit.slopeZ : 0;
-      state.pitchRad = clamp(-state.landingImpact * 0.012, -0.095, 0);
+    }
+
+    const floorY = canRideHit && hit ? hit.surfaceY : 0;
+
+    if (!wasAirborne) {
+      if (canRideHit && hit) {
+        state.onRamp = true;
+        state.isAirborne = false;
+        state.pos.y = hit.surfaceY;
+        state.vy = state.vel.x * hit.slopeX + state.vel.z * hit.slopeZ;
+        state._surfaceNormal.lerp(hit.normal, clamp(16 * dt, 0, 1)).normalize();
+      } else if (wasOnRamp && prevY > 0.26) {
+        // Launched cleanly off the ramp lip or side edge!
+        state.isAirborne = true;
+        state.onRamp = false;
+        state.airTime = 0;
+        state.launchOriginX = state.pos.x;
+        state.launchOriginZ = state.pos.z;
+        state.vy -= JUMP_GRAVITY * dt;
+        state.pos.y = Math.max(0, prevY + state.vy * dt);
+      } else {
+        state.onRamp = false;
+        state.isAirborne = false;
+        state.pos.y = 0;
+        state.vy = 0;
+        state._surfaceNormal.lerp(UP, clamp(18 * dt, 0, 1)).normalize();
+      }
     } else {
-      // Smooth aerodynamic pitch alignment along flight velocity arc
-      const hSpeed = Math.max(6.0, state.vel.length());
-      const flightPitch = clamp(state.vy / hSpeed, -0.34, 0.36);
-      const cFwdX = Math.sin(state.heading);
-      const cFwdZ = Math.cos(state.heading);
-      _rampNormalTmp.set(-cFwdX * Math.sin(flightPitch), Math.cos(flightPitch), -cFwdZ * Math.sin(flightPitch)).normalize();
-      state._surfaceNormal.lerp(_rampNormalTmp, clamp(7.5 * dt, 0, 1)).normalize();
+      state.vy -= JUMP_GRAVITY * dt;
+      state.pos.y += state.vy * dt;
+      state.airTime += dt;
+
+      if (state.pos.y <= floorY) {
+        // Touchdown!
+        state.landingImpact = Math.max(state.landingImpact, Math.max(0, -state.vy));
+        const jumpDist = Math.hypot(state.pos.x - state.launchOriginX, state.pos.z - state.launchOriginZ);
+        if (state.airTime > 0.24 && jumpDist > 3.0) {
+          state.lastJumpDistance = Math.round(jumpDist);
+          state.landingFlashTimer = 2.2;
+        }
+        state.pos.y = floorY;
+        state.isAirborne = false;
+        state.onRamp = Boolean(canRideHit && hit);
+        state.vy = state.onRamp && hit ? state.vel.x * hit.slopeX + state.vel.z * hit.slopeZ : 0;
+        state.pitchRad = clamp(-state.landingImpact * 0.012, -0.095, 0);
+      } else {
+        // Smooth aerodynamic pitch alignment along flight velocity arc
+        const hSpeed = Math.max(6.0, state.vel.length());
+        const flightPitch = clamp(state.vy / hSpeed, -0.34, 0.36);
+        const cFwdX = Math.sin(state.heading);
+        const cFwdZ = Math.cos(state.heading);
+        _rampNormalTmp.set(-cFwdX * Math.sin(flightPitch), Math.cos(flightPitch), -cFwdZ * Math.sin(flightPitch)).normalize();
+        state._surfaceNormal.lerp(_rampNormalTmp, clamp(7.5 * dt, 0, 1)).normalize();
+      }
     }
   }
 
@@ -510,7 +513,7 @@ export class PlayerDriftPhysics implements VehicleStepState {
     this._surfaceNormal.set(0, 1, 0);
   }
 
-  update(dt: number, input: InputState, ramps: RampDef[] = [], grip = 1): void {
+  update(dt: number, input: InputState, ramps: RampDef[] = [], grip = 1, externalVertical = false): void {
     if (dt <= 0) return;
 
     const throttle = (input.forward ? 1 : 0) - (input.backward ? 1 : 0);
@@ -544,7 +547,8 @@ export class PlayerDriftPhysics implements VehicleStepState {
         muRear: 1.15 * grip,
         engineForce: 16500,
       },
-      ramps
+      ramps,
+      externalVertical
     );
 
     const limit = 440;
