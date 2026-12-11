@@ -1,4 +1,3 @@
-import { pushable, moveInstances } from "./coastalPush.ts";
 import * as THREE from "three";
 import type { ObstacleOBB } from "../types/arena.ts";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -69,7 +68,7 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }, ma
   const transform = new THREE.Object3D();
 
   const obstacles: ObstacleOBB[] = [];
-  function addCrowns(matrices: THREE.Matrix4[], colors: [string, string], interactive = false) {
+  function addCrowns(matrices: THREE.Matrix4[], colors: [string, string], name?: string) {
     const { mat, depthMat } = createFoliageCanopyMaterial(sdf, ...colors, time);
     const sectors = new Map<string, THREE.Matrix4[]>();
     for (const matrix of matrices) {
@@ -80,14 +79,8 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }, ma
     }
     for (const sector of sectors.values()) {
       const mesh = new THREE.InstancedMesh(puff, mat, sector.length);
-      sector.forEach((m, i) => {
-        mesh.setMatrixAt(i, m);
-        if (interactive) {
-          const radius = Math.hypot(m.elements[8], m.elements[10]) * 0.6;
-          obstacles.push(pushable({ x: m.elements[12], z: m.elements[14], heading: 0, hx: radius, hz: radius },
-            radius * 2, 3, moveInstances(mesh, i)));
-        }
-      });
+      if (name) mesh.name = name;
+      sector.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.castShadow = true;
       mesh.customDepthMaterial = depthMat;
       scene.add(mesh);
@@ -112,7 +105,7 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }, ma
       Math.hypot(x - HERO_GARDEN.x, z - HERO_GARDEN.z) > 4.2
     ) shrubs.push(transform.matrix.clone());
   }
-  addCrowns(shrubs, ["#85743a", "#c2b54e"], true);
+  addCrowns(shrubs, ["#85743a", "#c2b54e"], "Coastal bushes");
 
   let furnitureCtrl: CoastalFurnitureController | null = null;
   const furniture = addCoastalFurniture(scene, loader, bark, obstacles, () => disposed, ctrl => {
