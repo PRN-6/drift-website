@@ -55,7 +55,7 @@ function serviceCar({ box, part, cylinder, label, rod }: RallyStop) {
 }
 
 export function buildServicePark(stop: RallyStop) {
-  const { box, part, label, checks, rod, collider, tyres, cone } = stop;
+  const { box, part, label, checks, rod, collider, tyres } = stop;
   box(0, 0, -3.4, 12.3, 0.14, 7.75, 0x454556, 0.07);
   for (const s of [-1, 1]) {
     box(3.17 * s, 0.076, -3.4, 0.085, 0.012, 7.6, ivory);
@@ -66,7 +66,6 @@ export function buildServicePark(stop: RallyStop) {
       rod([s * 5.33, 2.81, z], [s * 4.08, 3.91, z], 0.065, ivory);
     }
     checks(s * 4.38, 3.82, -2.205, 0.27, 8, 3);
-    cone(s * 5.7, 0.92);
   }
   box(0, 2.02, -6.78, 10.6, 3.94, 0.13, 0x762e3b);
   box(0, 3.82, -2.3, 11.4, 0.9, 0.14, red, 0.055);
@@ -93,7 +92,7 @@ export function buildServicePark(stop: RallyStop) {
 }
 
 export function buildRadioTrailer(stop: RallyStop) {
-  const { box, cylinder, label, rod, part, collider, checks, cone } = stop;
+  const { box, cylinder, label, rod, part, collider, checks } = stop;
   box(0.25, 0.79, -4.08, 9.45, 0.32, 3.82, ink, 0.12);
   box(0.25, 2.36, -4.08, 9.4, 3.14, 3.8, ivory, 0.29);
   box(0.25, 1.24, -4.08, 9.44, 0.84, 3.86, teal, 0.14);
@@ -151,8 +150,6 @@ export function buildRadioTrailer(stop: RallyStop) {
   part(new THREE.SphereGeometry(0.2, 12, 8), red, -5.8, 7.37, -3.52);
   box(-5.8, 0.53, -3.52, 1.75, 1.1, 1.33, ink, 0.08);
   checks(-5.8, 0.54, -2.83, 0.23, 7);
-  cone(-4.75, -0.22);
-  cone(5.04, -1.16);
   collider(0.25, -4.08, 9.44, 3.88);
   collider(-0.54, -1.32, 9.82, 1.62);
   collider(-5.8, -3.52, 1.72, 1.34);

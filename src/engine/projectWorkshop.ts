@@ -16,7 +16,7 @@ const wrap = THREE.MathUtils.euclideanModulo;
 
 export function createProjectWorkshop(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
   const stop = createStop(scene, obstacles, "projects", 0.12);
-  const { root, box, label, checks, tyres, cone, collider, panel } = stop;
+  const { root, box, label, checks, tyres, collider, panel } = stop;
   const eye = root.localToWorld(new THREE.Vector3(0, 3.89, 10.3));
   const target = root.localToWorld(new THREE.Vector3(0, 2.86, -2.44));
   const controls = new Map<THREE.Object3D, () => void>();
@@ -40,7 +40,6 @@ export function createProjectWorkshop(scene: THREE.Scene, obstacles: ObstacleOBB
     box(s * 4.4, 1.46, -2.21, 2.4, 0.11, 0.56, gold);
     box(s * 4.41, 4.36, -2.31, 2.1, 0.09, 0.11, 0xffecb6);
     tyres(5.4 * s, -1.29, s > 0 ? 3 : 4, 0.13);
-    cone(6.18 * s, -0.23);
   }
   box(0, 2.53, -2.51, 5.97, 3.7, 0.34, 0x171825, 0.08);
   collider(0, -4.35, 11.94, 4.26);

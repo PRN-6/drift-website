@@ -3,6 +3,7 @@ import { startCoastalWorld } from "./engine/startCoastalWorld.ts";
 import type { CoastalSocialActive } from "./engine/coastalSocialsPlaza.ts";
 
 import { IslandPanel, type IslandView } from "./components/IslandPanel.tsx";
+import { IntroScreen } from "./components/IntroScreen.tsx";
 import { DrivingTouchControls } from "./components/MobileControls.tsx";
 import type { InputState } from "./types/arena.ts";
 
@@ -11,6 +12,9 @@ export function App() {
   const areaPrompt = useRef<HTMLButtonElement>(null);
   const world = useRef<ReturnType<typeof startCoastalWorld> | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "carError" | "graphicsError">("loading");
+  const [introState, setIntroState] = useState<"idle" | "diving" | "fading" | "done">("idle");
+  const [pendingPlay, setPendingPlay] = useState(false);
+  const diveTimers = useRef<number[]>([]);
   const [view, setView] = useState<IslandView | null>(null);
   const [nearby, setNearby] = useState<IslandView | null>(null);
   const [activeSocial, setActiveSocial] = useState<CoastalSocialActive | null>(null);
@@ -20,12 +24,40 @@ export function App() {
   const setTouchInput = useCallback((key: keyof InputState, pressed: boolean) => {
     world.current?.setTouchInput(key, pressed);
   }, []);
+  const startWorldEntry = useCallback(() => {
+    if (introState !== "idle") return;
+    setPendingPlay(false);
+    setIntroState("diving");
+    const tFade = window.setTimeout(() => {
+      setIntroState("fading");
+      world.current?.enterWorld();
+    }, 420);
+    const tDone = window.setTimeout(() => {
+      setIntroState("done");
+      canvas.current?.focus({ preventScroll: true });
+    }, 920);
+    diveTimers.current.push(tFade, tDone);
+  }, [introState]);
+  const handlePlay = useCallback(() => {
+    if (introState !== "idle") return;
+    if (status === "ready") {
+      startWorldEntry();
+    } else if (status === "loading") {
+      setPendingPlay(true);
+    }
+  }, [introState, startWorldEntry, status]);
   useEffect(() => {
+    if (pendingPlay && status === "ready" && introState === "idle") {
+      startWorldEntry();
+    }
+  }, [introState, pendingPlay, startWorldEntry, status]);
+  useEffect(() => {
+    const timers = diveTimers.current;
     const element = canvas.current;
     if (!element) return;
     const frame = requestAnimationFrame(() => {
       try {
-        const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView, areaPrompt);
+        const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView, areaPrompt, { waitForIntro: true });
         world.current = coast;
         void coast.ready.then(() => {
           if (world.current === coast) setStatus("ready");
@@ -40,16 +72,32 @@ export function App() {
     });
     return () => {
       cancelAnimationFrame(frame);
+      for (const timer of timers) clearTimeout(timer);
+      diveTimers.current = [];
       world.current?.dispose();
       world.current = null;
     };
   }, []);
   useLayoutEffect(() => {
     world.current?.setView(view);
-    if (!view && world.current) canvas.current?.focus({ preventScroll: true });
+    if (!view && introState === "done" && world.current) canvas.current?.focus({ preventScroll: true });
   }, [view]);
   useEffect(() => {
-    if (status !== "ready") return;
+    if (introState === "done" && !view) canvas.current?.focus({ preventScroll: true });
+  }, [introState, view]);
+  useEffect(() => {
+    if (introState === "idle") {
+      function introKey(event: KeyboardEvent) {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.code === "Enter" && !(event.target instanceof HTMLButtonElement)) {
+          event.preventDefault();
+          handlePlay();
+        }
+      }
+      window.addEventListener("keydown", introKey);
+      return () => window.removeEventListener("keydown", introKey);
+    }
+    if (status !== "ready" || introState !== "done") return;
     function shortcut(event: KeyboardEvent) {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.code === "Escape" && view) {
@@ -66,13 +114,15 @@ export function App() {
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [nearby, status, view]);
+  }, [handlePlay, introState, nearby, status, view]);
+
+  const entered = introState === "done";
 
   return (
     <main className={view === "projects" ? "coast viewing-projects" : "coast"}>
       <canvas ref={canvas} tabIndex={0} aria-label="Coastal drive. Use WASD or arrow keys to drive, Space to drift and R to respawn. M opens the island map. E opens a nearby area. Scroll or pinch to zoom." />
       <div className="coast-edge-blur" aria-hidden="true" />
-      {status === "ready" && <>
+      {status === "ready" && entered && <>
         {view === "projects" ?
           <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label="Leave Projects" onClick={() => setView(null)}>×</button> :
           <button className="map-trigger" type="button" title="Island map (M)" aria-label="Open island map"
@@ -97,7 +147,7 @@ export function App() {
         {view && view !== "projects" && world.current && <IslandPanel key={view} view={view} player={world.current.player()}
           close={() => setView(null)} travel={site => { world.current?.travel(site); setView(null); }} />}
       </>}
-      {status === "ready" && activeSocial && (
+      {status === "ready" && entered && activeSocial && (
         <div className="coast-social-prompt" role="region" aria-label="Active social link">
           <span className="coast-social-tag">{activeSocial.platform}</span>
           <span className="coast-social-handle">{activeSocial.handle}</span>
@@ -109,11 +159,11 @@ export function App() {
           </button>
         </div>
       )}
-      {status === "ready" && !view && <div className="coast-driving"><DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} /></div>}
+      {status === "ready" && entered && !view && <div className="coast-driving"><DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} /></div>}
       {status === "graphicsError" ? <p className="coast-tools" role="alert">This landscape needs WebGL 2. Enable hardware acceleration and reload.</p> :
         status === "carError" ? <div className="coast-tools" role="alert">Car failed to load. <button type="button" onClick={() => location.reload()}>Retry</button></div> :
-        status === "loading" ? <p className="coast-tools coast-loading" role="status">Loading Rally Truck...</p> :
-        !view && <div className="coast-tools">
+        status === "loading" && entered ? <p className="coast-tools coast-loading" role="status">Loading Rally Truck...</p> :
+        entered && !view && <div className="coast-tools">
           <span className="coast-key-hint">WASD / arrows to drive | Space to drift</span>
           <button type="button" onClick={() => { world.current?.reset(); canvas.current?.focus(); }} aria-label="Respawn car" title="Respawn car (R)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -121,6 +171,14 @@ export function App() {
             </svg>
           </button>
         </div>}
+      {introState !== "done" && (
+        <IntroScreen
+          ready={status === "ready"}
+          phase={introState}
+          pendingPlay={pendingPlay}
+          onPlay={handlePlay}
+        />
+      )}
     </main>
   );
 }

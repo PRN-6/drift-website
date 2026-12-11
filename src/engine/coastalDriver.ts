@@ -82,6 +82,8 @@ export function createCoastalDriver(
   let prevGroundY = airY;
   let groundedUpVy = 0;
   let airborne = false;
+  let dropBounce = false;
+  let visible = true;
 
   function travel(x: number, z: number, heading: number) {
     car.reset(x, z, heading);
@@ -92,10 +94,28 @@ export function createCoastalDriver(
     prevGroundY = groundY;
     groundedUpVy = 0;
     airborne = false;
+    dropBounce = false;
     rig?.applyTelemetry(car.toTelemetry());
     smoke.clear();
     waterSplash.clear();
     mudSplash.clear();
+  }
+
+  function triggerSkyDrop(dropHeight = 17.5) {
+    reset(false);
+    visible = true;
+    const groundY = surfaceElevation(spawn.x, spawn.z);
+    airY = groundY + dropHeight;
+    airVy = -6.5;
+    prevGroundY = groundY;
+    groundedUpVy = 0;
+    airborne = true;
+    dropBounce = true;
+    car.pos.y = airY;
+    if (rig) {
+      rig.root.visible = true;
+      rig.applyTelemetry(car.toTelemetry());
+    }
   }
 
   function reset(resetProps = true) {
@@ -127,6 +147,7 @@ export function createCoastalDriver(
     rig.setCastShadow(false);
     rig.setLightsEnabled(true);
     const initial = car.toTelemetry();
+    rig.root.visible = visible;
     rig.applyTelemetry(initial);
     cars.push([rig, initial]);
     splashCars.push([rig, splashTel]);
@@ -212,18 +233,26 @@ export function createCoastalDriver(
         airVy -= 20.5 * dt;
         airY += airVy * dt;
         if (airY <= groundY) {
-          const thud = Math.max(0, -airVy - 1.8);
-          airY = groundY;
-          airVy = 0;
-          airborne = false;
-          groundedUpVy = 0;
-          if (thud > 0.3) {
-            maxImpact = Math.max(maxImpact, thud * 1.15);
-            landingBurst = Math.min(1, thud * 0.16);
+          if (dropBounce) {
+            dropBounce = false;
+            airY = groundY;
+            airVy = 4.2;
+            maxImpact = Math.max(maxImpact, 9.5);
+            landingBurst = 1.0;
+          } else {
+            const thud = Math.max(0, -airVy - 1.8);
+            airY = groundY;
+            airVy = 0;
+            airborne = false;
+            groundedUpVy = 0;
+            if (thud > 0.3) {
+              maxImpact = Math.max(maxImpact, thud * 1.15);
+              landingBurst = Math.min(1, thud * 0.16);
+            }
           }
         }
       }
-    } else {
+    } else if (!airborne) {
       airY = groundY;
       prevGroundY = groundY;
     }
@@ -254,7 +283,8 @@ export function createCoastalDriver(
     const moveRoost = airborne ? 0 : roadOrSand * THREE.MathUtils.smoothstep(moveSpeed, 9.5, 20.0) * 0.98;
     const driftDust = airborne ? 0 : ((moveSpeed >= 7.5 || input.handbrake) ? telemetry.smoke * dryBlend : 0);
     const crashDust = maxImpact > 2.2 ? Math.min(0.85, maxImpact * 0.08) * dryBlend : 0;
-    telemetry.smoke = Math.min(1, Math.max(driftDust, moveRoost, crashDust, landingBurst * dryBlend));
+    const landingDust = landingBurst > 0.1 ? landingBurst * 0.95 : 0;
+    telemetry.smoke = Math.min(1, Math.max(driftDust, moveRoost, crashDust, landingDust));
     const splashIntensity = airborne ? 0 : wetFactor * THREE.MathUtils.smoothstep(moveSpeed, 2.2, 13.5) * 0.52;
     Object.assign(splashTel, telemetry);
     splashTel.smoke = splashIntensity;
@@ -293,8 +323,9 @@ export function createCoastalDriver(
     return { respawned: false, impact: maxImpact };
   }
   return {
-    position: car.pos, get heading() { return car.heading; }, ready, update, reset, travel,
-    setVisible(visible: boolean) { if (rig) rig.root.visible = visible; },
+    position: car.pos, get heading() { return car.heading; }, ready, update, reset, travel, triggerSkyDrop,
+    isSkyDropping: () => dropBounce || (airborne && airY > groundHeight(car.pos.x, car.pos.z) + 1.4),
+    setVisible(next: boolean) { visible = next; if (rig) rig.root.visible = next; },
     dispose() {
       disposed = true;
       if (rig) { scene.remove(rig.root); releaseCarModel(rig.root); }
