@@ -8,7 +8,7 @@ import { createCoastalSocialsPlaza, type CoastalSocialActive } from "./coastalSo
 import { createCoastalHeroGarden } from "./coastalHeroGarden.ts";
 import { createCoastalDriver } from "./coastalDriver.ts";
 import { createPortfolioAreas } from "./coastalAreas.ts";
-import { mapStand, portfolioSites, type PortfolioId } from "./coastalLayout.ts";
+import { groundHeight, mapStand, portfolioSites, type PortfolioId } from "./coastalLayout.ts";
 import type { Destination } from "./coastalMap.ts";
 import type { InputState } from "../types/arena.ts";
 
@@ -22,7 +22,8 @@ export function startCoastalWorld(
   onInput: (input: InputState) => void,
   onSocialChange: (social: CoastalSocialActive | null) => void,
   onLocation: (location: PortfolioId | "map" | null) => void,
-  onOpen: (location: PortfolioId | "map") => void
+  onOpen: (location: PortfolioId | "map") => void,
+  areaPrompt?: { current: HTMLButtonElement | null }
 ) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
@@ -68,6 +69,14 @@ export function startCoastalWorld(
   const workshop = areas.workshop;
   const closeUp = new THREE.PerspectiveCamera(26, 1, 0.1, 180);
   const focus = new THREE.Vector3();
+  const projected = new THREE.Vector3();
+  const promptAnchors: Record<PortfolioId | "map", THREE.Vector3> = {
+    work: new THREE.Vector3(-69.6, groundHeight(-69.6, 29.8) + 1.55, 29.8),
+    projects: new THREE.Vector3(-49.8, groundHeight(-49.8, -26.8) + 1.45, -26.8),
+    contact: new THREE.Vector3(89.6, groundHeight(89.6, -61.2) + 1.55, -61.2),
+    about: new THREE.Vector3(19.6, groundHeight(19.6, -57.2) + 1.55, -57.2),
+    map: new THREE.Vector3(mapStand.x, groundHeight(mapStand.x, mapStand.z) + 1.85, mapStand.z),
+  };
   const sky = new THREE.Color(0x87d9f6);
   const sea = scene.background.clone();
   let inspecting = false, transition = 0;
@@ -273,6 +282,14 @@ export function startCoastalWorld(
     if (nearby !== location) {
       nearby = location;
       onLocation(location);
+    }
+    if (location && areaPrompt?.current) {
+      camera.updateMatrixWorld();
+      projected.copy(promptAnchors[location]).project(camera);
+      const prompt = areaPrompt.current;
+      prompt.style.left = `${THREE.MathUtils.clamp((projected.x + 1) * 50, 19, 81)}%`;
+      prompt.style.top = `${THREE.MathUtils.clamp((1 - projected.y) * 50, 18, 70)}%`;
+      prompt.hidden = projected.z > 1 || projected.z < -1;
     }
     const nextSocial = socialsPlaza.step(time.value, driver.position.x, driver.position.z);
     if ((nextSocial?.id ?? null) !== (activeSocial?.id ?? null)) {

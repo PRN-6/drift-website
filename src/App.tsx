@@ -8,6 +8,7 @@ import type { InputState } from "./types/arena.ts";
 
 export function App() {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const areaPrompt = useRef<HTMLButtonElement>(null);
   const world = useRef<ReturnType<typeof startCoastalWorld> | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "carError" | "graphicsError">("loading");
   const [view, setView] = useState<IslandView | null>(null);
@@ -24,7 +25,7 @@ export function App() {
     if (!element) return;
     const frame = requestAnimationFrame(() => {
       try {
-        const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView);
+        const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView, areaPrompt);
         world.current = coast;
         void coast.ready.then(() => {
           if (world.current === coast) setStatus("ready");
@@ -76,9 +77,23 @@ export function App() {
           <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label="Leave Projects" onClick={() => setView(null)}>×</button> :
           <button className="map-trigger" type="button" title="Island map (M)" aria-label="Open island map"
             onClick={() => setView("map")}><img src="/folio-env/map.svg" alt="" /><span>Map</span><kbd>M</kbd></button>}
-        {nearby && !view && <button type="button" className="area-prompt" onClick={() => setView(nearby)}>
-          <span>{nearby === "map" ? "Island map" : nearby}</span><kbd>E</kbd>
-        </button>}
+        {nearby && !view && (
+          <button
+            type="button"
+            ref={areaPrompt}
+            className="area-prompt"
+            aria-label={`Open ${nearby === "map" ? "Island map" : nearby} (Enter)`}
+            title="Open (Enter)"
+            onClick={() => setView(nearby)}
+          >
+            <span className="area-prompt-label">{nearby === "map" ? "Map" : nearby}</span>
+            <svg className="area-prompt-diamond" width="58" height="58" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <path fill="#251f2b" d="M32 0 64 32 32 64 0 32Z" />
+              <path stroke="#ffffff" strokeWidth="3.2" d="M32 9 55 32 32 55 9 32Z" />
+              <path stroke="#ffffff" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" d="M39 23v12H24m6-6-6 6 6 6" />
+            </svg>
+          </button>
+        )}
         {view && view !== "projects" && world.current && <IslandPanel key={view} view={view} player={world.current.player()}
           close={() => setView(null)} travel={site => { world.current?.travel(site); setView(null); }} />}
       </>}

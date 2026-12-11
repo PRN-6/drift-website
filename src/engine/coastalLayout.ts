@@ -1,5 +1,5 @@
 import { MathUtils } from "three";
-import { rallyAt } from "./coastalRally.ts";
+import { rallyAt, rallyFeatureAt, type RallyFeatureSample } from "./coastalRally.ts";
 
 // Driving bounds, surrounded by enough ocean for the widest follow-camera view.
 export const coast = { halfWidth: 160, halfDepth: 112, tileSize: 32, oceanMargin: 64 } as const;
@@ -180,15 +180,25 @@ export function mudBogAt(x: number, z: number): MudBogSample {
 export function meadow(x: number, z: number, bank = bankDistance(x, z), trail = trailDistance(x, z)) {
   const edge = 0.45 * Math.sin(x * 1.2 + z * 0.8) + 0.27 * Math.cos(z * 1.8 - x);
   const mud = mudBogAt(x, z);
-  return smooth(bank + edge, 0.9, 2.9) * smooth(trail + edge, 0.25, 2.1) * (1 - mud.mudMask);
+  const feat = rallyFeatureAt(x, z);
+  return smooth(bank + edge, 0.9, 2.9) * smooth(trail + edge, 0.25, 2.1) * (1 - Math.max(mud.mudMask, feat.mud));
 }
 
-export function groundHeight(x: number, z: number, bank = bankDistance(x, z), grass = meadow(x, z, bank), stage = rallyAt(x, z)) {
+export function groundHeight(
+  x: number,
+  z: number,
+  bank = bankDistance(x, z),
+  grass = meadow(x, z, bank),
+  stage = rallyAt(x, z),
+  feat: RallyFeatureSample = rallyFeatureAt(x, z)
+) {
   let baseH = rawGroundHeight(x, z, bank, grass);
   // Gravel fords lift just the road bed, leaving deeper channels on either side.
   if (bank < 0) return MathUtils.lerp(baseH, Math.max(baseH, -0.24), 1 - smooth(stage.edge, 0, 3));
   const rut = 1 - smooth(Math.abs(Math.abs(stage.offset) - 0.86), 0.1, 0.54);
-  baseH -= stage.mud * smooth(bank, 0, 1.5) * (0.035 + rut * 0.065);
+  const trackMud = Math.max(stage.mud, feat.mud);
+  baseH -= trackMud * smooth(bank, 0, 1.5) * (0.035 + rut * 0.065);
+  baseH += feat.height * smooth(bank, 0.4, 2.0);
   const mud = mudBogAt(x, z);
   if (mud.mudMask <= 0) return baseH;
   const rimLevel = baseH + (mud.rimY - baseH) * mud.mudMask * 0.85;

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { bankDistance, groundHeight, trailDistance } from "./coastalLayout.ts";
 import { nearCoastalProp } from "./coastalPropSites.ts";
-import { rallyHalfWidth, rallyLine } from "./coastalRally.ts";
+import { rallyBumps, rallyHalfWidth, rallyLine, rallyRamps } from "./coastalRally.ts";
 
 const red = 0xf44224, white = 0xfff5d9, black = 0x252335, yellow = 0xffb619;
 const up = new THREE.Vector3(0, 1, 0);
@@ -89,6 +89,53 @@ export function addRallyMarkers(scene: THREE.Scene) {
       prev = v;
     }
   }
+  // Add striped kerb guides & yellow jump chevrons along each muddy ramp + whoop bump entry stakes.
+  for (const r of rallyRamps) {
+    const yaw = Math.atan2(-r.tz, r.tx);
+    const rx = -r.tz, rz = r.tx;
+    for (const side of [-1, 1]) {
+      // Segmented red/white kerb edge planks following the ramp incline up to the crest
+      const segs = 6;
+      for (let k = 0; k < segs; k++) {
+        const a0 = THREE.MathUtils.lerp(-r.entryLen, r.crestLen, k / segs);
+        const a1 = THREE.MathUtils.lerp(-r.entryLen, r.crestLen, (k + 1) / segs);
+        const px0 = r.x + r.tx * a0 + rx * side * (r.halfWidth - 0.12);
+        const pz0 = r.z + r.tz * a0 + rz * side * (r.halfWidth - 0.12);
+        const px1 = r.x + r.tx * a1 + rx * side * (r.halfWidth - 0.12);
+        const pz1 = r.z + r.tz * a1 + rz * side * (r.halfWidth - 0.12);
+        const y0 = groundHeight(px0, pz0);
+        const y1 = groundHeight(px1, pz1);
+        const len = Math.hypot(a1 - a0, y1 - y0);
+        const tilt = Math.atan2(y1 - y0, a1 - a0);
+        box(
+          new THREE.Vector3((px0 + px1) * 0.5, (y0 + y1) * 0.5 + 0.04, (pz0 + pz1) * 0.5),
+          len + 0.04,
+          0.14,
+          0.26,
+          k % 2 ? white : red,
+          yaw,
+          tilt
+        );
+      }
+      // Small shoulder jump stake just ahead of the ramp lip
+      const sx = r.x + r.tx * (-r.entryLen * 0.55) + rx * side * (r.halfWidth + 0.85);
+      const sz = r.z + r.tz * (-r.entryLen * 0.55) + rz * side * (r.halfWidth + 0.85);
+      const sp = new THREE.Vector3(sx, groundHeight(sx, sz), sz);
+      post(sp, 1.38, yellow);
+      box(sp.clone().add(new THREE.Vector3(0, 1.15, 0)), 0.15, 0.38, 0.52, black, yaw);
+      box(sp.clone().add(new THREE.Vector3(0, 1.18, 0)), 0.17, 0.22, 0.22, yellow, yaw, Math.PI / 4);
+    }
+  }
+  for (const b of rallyBumps) {
+    const rx = -b.tz, rz = b.tx;
+    const entryAlong = -b.count * b.wavelength * 0.5;
+    for (const side of [-1, 1]) {
+      const sx = b.x + b.tx * entryAlong + rx * side * (b.halfWidth + 0.72);
+      const sz = b.z + b.tz * entryAlong + rz * side * (b.halfWidth + 0.72);
+      post(new THREE.Vector3(sx, groundHeight(sx, sz), sz), 1.08, yellow);
+    }
+  }
+
   const markers = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial(), parts.length);
   markers.name = "Rally flags, chevrons and ford markers";
   parts.forEach(({ matrix, color }, i) => {

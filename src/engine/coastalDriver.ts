@@ -7,7 +7,7 @@ import { setupCarRig } from "./carRig.ts";
 import { bankDistance, coast, groundHeight, meadow, mudBogAt, trailDistance } from "./coastalLayout.ts";
 import { SkidMarkSystem } from "./skidMarks.ts";
 import { DriftSmokeSystem } from "./smokeSystem.ts";
-import { rallyAt } from "./coastalRally.ts";
+import { rallyAt, rallyFeatureAt } from "./coastalRally.ts";
 
 export const spawn = { x: 0.2, z: -4.6, heading: Math.PI / 2 };
 
@@ -77,10 +77,21 @@ export function createCoastalDriver(
   let tireDirt = 0;
   let bodyDirt = 0;
   let elapsed = 0;
+  let airY = groundHeight(spawn.x, spawn.z);
+  let airVy = 0;
+  let prevGroundY = airY;
+  let groundedUpVy = 0;
+  let airborne = false;
 
   function travel(x: number, z: number, heading: number) {
     car.reset(x, z, heading);
-    car.pos.y = surfaceElevation(x, z);
+    const groundY = surfaceElevation(x, z);
+    car.pos.y = groundY;
+    airY = groundY;
+    airVy = 0;
+    prevGroundY = groundY;
+    groundedUpVy = 0;
+    airborne = false;
     rig?.applyTelemetry(car.toTelemetry());
     smoke.clear();
     waterSplash.clear();
@@ -134,16 +145,18 @@ export function createCoastalDriver(
     for (let i = 0; i < steps; i++) {
       const bankStep = bankDistance(car.pos.x, car.pos.z);
       const stage = rallyAt(car.pos.x, car.pos.z);
+      const featStep = rallyFeatureAt(car.pos.x, car.pos.z);
       const mudStep = mudBogAt(car.pos.x, car.pos.z);
-      const mud = Math.max(mudStep.mudMask, stage.mud);
-      car.update(stepDt, input, undefined, 1 - mud * 0.22);
-      if (bankStep < 0) {
+      const mud = Math.max(mudStep.mudMask, stage.mud, featStep.mud);
+      const grip = airborne ? 0.08 : 1 - mud * 0.22;
+      car.update(stepDt, input, undefined, grip);
+      if (!airborne && bankStep < 0) {
         const submerge = THREE.MathUtils.clamp(-bankStep / 1.4, 0, 1);
         const resistance = THREE.MathUtils.lerp(0.26, 1, THREE.MathUtils.smoothstep(stage.edge, 0, 3));
         const waterDrag = Math.exp(-submerge * resistance * (0.95 + 0.08 * car.vel.length()) * stepDt);
         car.vel.multiplyScalar(waterDrag);
-      } else if (mud > 0) {
-        const dragCoeff = mud * (0.14 + 0.009 * car.vel.length()) + mudStep.wetZone * 0.56;
+      } else if (!airborne && (mud > 0 || featStep.puddle > 0)) {
+        const dragCoeff = mud * (0.14 + 0.009 * car.vel.length()) + Math.max(mudStep.wetZone, featStep.puddle * 0.72) * 0.56;
         car.vel.multiplyScalar(Math.exp(-dragCoeff * stepDt));
       }
       if (dynamicProps) {
@@ -178,43 +191,89 @@ export function createCoastalDriver(
     const wetDepth = Math.max(0, -baseY);
     const wetFactor = THREE.MathUtils.clamp((wetDepth - 0.02) / 0.32, 0, 1);
     const waveBob = wetFactor > 0 ? Math.sin(elapsed * 2.6 + x * 0.25) * 0.032 * wetFactor : 0;
-    const forwardSlope = (fl + fr - rl - rr) / (2 * wheelbase);
-    const sideSlope = (fl + rl - fr - rr) / (2 * track);
-    normal.set(-fx * forwardSlope - fz * sideSlope, 1, -fz * forwardSlope + fx * sideSlope).normalize();
-    car.pos.y = baseY + waveBob;
+    const groundY = baseY + waveBob;
+    const moveSpeed = car.vel.length();
+    let landingBurst = 0;
+
+    if (dt > 0) {
+      const groundVy = (groundY - prevGroundY) / dt;
+      prevGroundY = groundY;
+      if (!airborne) {
+        groundedUpVy += (THREE.MathUtils.clamp(groundVy, -1.5, 11.5) - groundedUpVy) * (1 - Math.exp(-26 * dt));
+        if ((groundedUpVy > 1.35 && groundVy < -0.5) || (airY > groundY + 0.09 && groundedUpVy > 1.15)) {
+          airborne = true;
+          airVy = Math.max(2.0, groundedUpVy * 1.1);
+        } else {
+          airY = groundY;
+          airVy = 0;
+        }
+      }
+      if (airborne) {
+        airVy -= 20.5 * dt;
+        airY += airVy * dt;
+        if (airY <= groundY) {
+          const thud = Math.max(0, -airVy - 1.8);
+          airY = groundY;
+          airVy = 0;
+          airborne = false;
+          groundedUpVy = 0;
+          if (thud > 0.3) {
+            maxImpact = Math.max(maxImpact, thud * 1.15);
+            landingBurst = Math.min(1, thud * 0.16);
+          }
+        }
+      }
+    } else {
+      airY = groundY;
+      prevGroundY = groundY;
+    }
+
+    if (airborne) {
+      const airSlope = THREE.MathUtils.clamp(airVy / Math.max(moveSpeed, 8), -0.42, 0.42);
+      normal.set(-fx * airSlope, 1, -fz * airSlope).normalize();
+    } else {
+      const forwardSlope = (fl + fr - rl - rr) / (2 * wheelbase);
+      const sideSlope = (fl + rl - fr - rr) / (2 * track);
+      normal.set(-fx * forwardSlope - fz * sideSlope, 1, -fz * forwardSlope + fx * sideSlope).normalize();
+    }
+    car.pos.y = airY;
     const telemetry = car.toTelemetry();
     const bank = bankDistance(x, z);
     const stage = rallyAt(x, z);
+    const feat = rallyFeatureAt(x, z);
     const trail = trailDistance(x, z, stage);
     const bog = mudBogAt(x, z);
-    const mud = Math.max(bog.mudMask, stage.mud * THREE.MathUtils.smoothstep(bank, 0, 1.75));
+    const mud = Math.max(bog.mudMask, feat.mud, stage.mud * THREE.MathUtils.smoothstep(bank, 0, 1.75));
     const dryBlend = (1 - THREE.MathUtils.clamp(wetFactor * 1.45, 0, 1)) * (1 - mud * 0.9);
     const roadOrSand = Math.max(
       THREE.MathUtils.clamp(1 - meadow(x, z, bank, trail) * 0.85, 0, 1),
       THREE.MathUtils.clamp((1.4 - trail) * 0.7, 0, 1)
     ) * dryBlend;
-    const moveSpeed = car.vel.length();
     const distMoved = moveSpeed * dt;
     // Stay completely clean while parked or moving slowly (< ~34 km/h); kick up brown rally sand only at speed
-    const moveRoost = roadOrSand * THREE.MathUtils.smoothstep(moveSpeed, 9.5, 20.0) * 0.98;
-    const driftDust = (moveSpeed >= 7.5 || input.handbrake) ? telemetry.smoke * dryBlend : 0;
+    const moveRoost = airborne ? 0 : roadOrSand * THREE.MathUtils.smoothstep(moveSpeed, 9.5, 20.0) * 0.98;
+    const driftDust = airborne ? 0 : ((moveSpeed >= 7.5 || input.handbrake) ? telemetry.smoke * dryBlend : 0);
     const crashDust = maxImpact > 2.2 ? Math.min(0.85, maxImpact * 0.08) * dryBlend : 0;
-    telemetry.smoke = Math.min(1, Math.max(driftDust, moveRoost, crashDust));
-    const splashIntensity = wetFactor * THREE.MathUtils.smoothstep(moveSpeed, 2.2, 13.5) * 0.52;
+    telemetry.smoke = Math.min(1, Math.max(driftDust, moveRoost, crashDust, landingBurst * dryBlend));
+    const splashIntensity = airborne ? 0 : wetFactor * THREE.MathUtils.smoothstep(moveSpeed, 2.2, 13.5) * 0.52;
     Object.assign(splashTel, telemetry);
     splashTel.smoke = splashIntensity;
-    const mudRoostIntensity = Math.max(bog.wetZone, mud * 0.65) * THREE.MathUtils.smoothstep(moveSpeed, 1.8, 12.5) * 0.78;
+    const mudSplashSource = Math.max(bog.wetZone, feat.puddle * 0.9, mud * 0.65);
+    const mudRoostIntensity = airborne ? 0 : Math.min(1, Math.max(
+      mudSplashSource * THREE.MathUtils.smoothstep(moveSpeed, 1.8, 12.5) * 0.82,
+      landingBurst * mud * 0.95
+    ));
     Object.assign(mudTel, telemetry);
     mudTel.smoke = mudRoostIntensity;
 
-    if (wetFactor > 0.1) {
+    if (wetFactor > 0.1 && !airborne) {
       // Splashing through clean lagoon water washes accumulated sand & mud off tires and bodywork
       tireDirt = Math.max(0, tireDirt - distMoved * (0.045 + 0.06 * wetFactor) - wetFactor * 0.14 * dt);
       bodyDirt = Math.max(0, bodyDirt - distMoved * (0.016 + 0.03 * wetFactor) - wetFactor * 0.05 * dt);
       rig.setDirt?.(tireDirt, bodyDirt);
-    } else if (distMoved > 0.002) {
-      const mudBoost = 1 + mud * 4.5 + bog.wetZone * 3.0;
-      // Tire treads pick up sand/dirt (and coat heavily inside watery mud bogs)
+    } else if (distMoved > 0.002 && !airborne) {
+      const mudBoost = 1 + mud * 4.5 + Math.max(bog.wetZone, feat.puddle) * 3.0;
+      // Tire treads pick up sand/dirt (and coat heavily inside watery mud bogs & pit holes)
       tireDirt = Math.min(1, tireDirt + distMoved * (0.006 + 0.019 * roadOrSand + 0.095 * mud));
       // Chassis & wheel arches accumulate mud splatters & sand dust over distance, speed, and drifting
       const speedKick = THREE.MathUtils.smoothstep(moveSpeed, 2.5, 18.0);
@@ -222,8 +281,8 @@ export function createCoastalDriver(
       bodyDirt = Math.min(1, bodyDirt + distMoved * (0.0028 + 0.0052 * speedKick + 0.0075 * driftKick) * (0.45 + 0.55 * roadOrSand + mud * 0.6) * mudBoost);
       rig.setDirt?.(tireDirt, bodyDirt);
     }
-    const mudRut = mud > 0.2 && bog.wetZone < 0.72 ? mud * 0.92 : 0;
-    const rutIntensity = wetFactor > 0.25 ? 0 : Math.max(driftDust * 0.85, moveRoost * 0.65, mudRut);
+    const mudRut = !airborne && mud > 0.2 && Math.max(bog.wetZone, feat.puddle) < 0.72 ? mud * 0.92 : 0;
+    const rutIntensity = (wetFactor > 0.25 || airborne) ? 0 : Math.max(driftDust * 0.85, moveRoost * 0.65, mudRut);
     tilt.setFromUnitVectors(up, normal);
     pose.setFromAxisAngle(up, car.heading).premultiply(tilt).toArray(telemetry.quat);
     rig.applyTelemetry(telemetry, dt);

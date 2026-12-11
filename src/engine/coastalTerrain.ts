@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { makeDeterministicRng } from "./folioCanopy.ts";
 
 import { nearCoastalProp } from "./coastalPropSites.ts";
-import { rallyAt } from "./coastalRally.ts";
+import { rallyAt, rallyFeatureAt, rallyPits } from "./coastalRally.ts";
 
 import { bankDistance, coast, COASTAL_MUD_BOGS, groundHeight, meadow, mudBogAt, trailDistance } from "./coastalLayout.ts";
 
@@ -103,23 +103,27 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
     for (let i = 0; i < points.count; i++) {
       const x = points.getX(i), z = points.getZ(i);
       const stage = rallyAt(x, z);
+      const feat = rallyFeatureAt(x, z);
       const bank = bankDistance(x, z), trail = trailDistance(x, z, stage);
       const bog = mudBogAt(x, z);
       const vegetation = meadow(x, z, bank, trail);
-      const y = groundHeight(x, z, bank, vegetation, stage);
+      const y = groundHeight(x, z, bank, vegetation, stage, feat);
       const dryLand = smooth(bank, 0.05, 1.75);
       fords[i] = 1 - smooth(stage.edge, -0.4, 0.9);
       stages[i * 3] = stage.offset;
       stages[i * 3 + 1] = fords[i] * dryLand;
-      stages[i * 3 + 2] = stage.mud * dryLand * (1 - bog.wetZone);
+      stages[i * 3 + 2] = Math.max(stage.mud, feat.mud) * dryLand * (1 - bog.wetZone);
       points.setY(i, y);
       banks[i] = bank;
       const roadSand = (1 - smooth(trail, -0.2, 1.35)) * smooth(bank, 0.9, 3.8);
-      paving[i] = Math.max(roadSand, 1 - vegetation) * (1 - bog.mudMask * 0.85);
+      paving[i] = Math.max(roadSand, 1 - vegetation) * (1 - Math.max(bog.mudMask, feat.mud) * 0.85);
       color.copy(beach).lerp(clay, smooth(bank, -0.3, 3.3)).lerp(rallySand, roadSand * 0.85).lerp(moss, vegetation * 0.88);
+      const rutRipple = 0.86 + 0.14 * Math.sin(x * 3.1 + z * 2.4);
       if (bog.mudMask > 0) {
-        const rutRipple = 0.86 + 0.14 * Math.sin(x * 3.1 + z * 2.4);
         color.lerp(mud, bog.mudMask * 0.93 * rutRipple).lerp(deepMud, bog.wetZone * 0.62);
+      }
+      if (feat.mud > 0) {
+        color.lerp(mud, feat.mud * 0.86 * rutRipple).lerp(deepMud, feat.puddle * 0.66);
       }
       color.multiplyScalar(0.98 + 0.035 * Math.sin(x * 0.65) * Math.cos(z * 0.83)).toArray(colors, i * 3);
       const texX = col * divisions + i % (divisions + 1);
@@ -163,8 +167,26 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
 }
 
 function addMudPuddlePools(scene: THREE.Scene, time: { value: number }) {
-  for (const bog of COASTAL_MUD_BOGS) {
-    const span = (bog.halfLen + 2.2) * 2;
+  const poolSpecs = [
+    ...COASTAL_MUD_BOGS.map((b) => ({
+      x: b.x,
+      z: b.z,
+      y: b.waterY + 0.005,
+      rx: b.halfLen,
+      rz: b.halfWidth,
+      angle: b.angle,
+    })),
+    ...rallyPits.map((pit) => ({
+      x: pit.x,
+      z: pit.z,
+      y: groundHeight(pit.x, pit.z) + pit.depth * 0.36,
+      rx: pit.radius,
+      rz: pit.radius,
+      angle: 0,
+    })),
+  ];
+  for (const bog of poolSpecs) {
+    const span = (Math.max(bog.rx, bog.rz) + 1.8) * 2;
     const geo = new THREE.PlaneGeometry(span, span, 1, 1);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.ShaderMaterial({
@@ -173,7 +195,7 @@ function addMudPuddlePools(scene: THREE.Scene, time: { value: number }) {
       uniforms: {
         uTime: time,
         uCenter: { value: new THREE.Vector2(bog.x, bog.z) },
-        uRadius: { value: new THREE.Vector2(bog.halfLen, bog.halfWidth) },
+        uRadius: { value: new THREE.Vector2(bog.rx, bog.rz) },
         uAngle: { value: bog.angle },
       },
       vertexShader: /* glsl */ `
@@ -222,7 +244,7 @@ function addMudPuddlePools(scene: THREE.Scene, time: { value: number }) {
       `,
     });
     const pool = new THREE.Mesh(geo, mat);
-    pool.position.set(bog.x, bog.waterY + 0.005, bog.z);
+    pool.position.set(bog.x, bog.y, bog.z);
     pool.name = "MudPuddlePool";
     scene.add(pool);
   }
