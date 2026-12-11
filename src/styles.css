@@ -151,6 +151,13 @@
   background: #ffdc89; color: #382532; border-color: #ffedba;
 }
 .area-prompt kbd { border-color: #573c3d61; }
+.project-exit {
+  position: absolute; top: max(16px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right));
+  width: 44px; height: 44px; border-radius: 50%; color: #fff3dc; background: #30232aec;
+  border: 1px solid #ffdda552; cursor: pointer; font: 26px/1 var(--font-sans);
+}
+.project-exit:hover { background: #512c38; }
+.viewing-projects .coast-edge-blur { display: none; }
 .map-trigger:hover { background: #512c38; }
 .area-prompt:hover { background: #ffe7a7; }
 .island-dialog {

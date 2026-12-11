@@ -55,6 +55,7 @@ export const portfolioSites = [
   { id: "projects", label: "Projects", x: -53, z: -28, entryX: -53, entryZ: -5 },
   { id: "work", label: "Work", x: -72, z: 29, entryX: -72, entryZ: 47 },
   { id: "contact", label: "Contact", x: 87, z: -62, entryX: 107, entryZ: -62 },
+  { id: "about", label: "About", x: 17, z: -58, entryX: -1, entryZ: -54 },
 ] as const;
 export type PortfolioId = typeof portfolioSites[number]["id"];
 export const mapStand = { x: 7.8, z: -10.3 };

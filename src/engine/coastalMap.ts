@@ -5,7 +5,7 @@ import { rallyAt, rallyLine } from "./coastalRally.ts";
 
 export const destinations = [
   { id: "start", label: "Start", ...spawn },
-  ...portfolioSites.map(site => ({ ...site, z: site.z + 2, heading: -2.84 })),
+  ...portfolioSites.map(site => ({ ...site, z: site.z + 3.85, heading: 2.46 })),
   { id: "socials", label: "Socials", x: SOCIAL_PLAZA.x, z: SOCIAL_PLAZA.z + 3, heading: Math.PI },
 ];
 export type Destination = typeof destinations[number];

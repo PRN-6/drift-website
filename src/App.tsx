@@ -8,7 +8,6 @@ import type { InputState } from "./types/arena.ts";
 
 export function App() {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const projectPrompt = useRef<HTMLButtonElement>(null);
   const world = useRef<ReturnType<typeof startCoastalWorld> | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "carError" | "graphicsError">("loading");
   const [view, setView] = useState<IslandView | null>(null);
@@ -25,7 +24,7 @@ export function App() {
     if (!element) return;
     const frame = requestAnimationFrame(() => {
       try {
-        const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView, projectPrompt);
+        const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView);
         world.current = coast;
         void coast.ready.then(() => {
           if (world.current === coast) setStatus("ready");
@@ -77,16 +76,7 @@ export function App() {
           <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label="Leave Projects" onClick={() => setView(null)}>×</button> :
           <button className="map-trigger" type="button" title="Island map (M)" aria-label="Open island map"
             onClick={() => setView("map")}><img src="/folio-env/map.svg" alt="" /><span>Map</span><kbd>M</kbd></button>}
-        {nearby === "projects" && !view && <button type="button" ref={projectPrompt} className="project-prompt"
-          aria-label="Projects (Enter)" onClick={() => setView("projects")}>
-          <span>Projects</span>
-          <svg width="62" height="62" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-            <path fill="#2b202f" d="M32 0 64 32 32 64 0 32Z" />
-            <path stroke="white" strokeWidth="3" d="M32 9 55 32 32 55 9 32Z" />
-            <path stroke="white" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" d="M38 24v12H25m5-5-5 5 5 5" />
-          </svg>
-        </button>}
-        {nearby && nearby !== "projects" && !view && <button type="button" className="area-prompt" onClick={() => setView(nearby)}>
+        {nearby && !view && <button type="button" className="area-prompt" onClick={() => setView(nearby)}>
           <span>{nearby === "map" ? "Island map" : nearby}</span><kbd>E</kbd>
         </button>}
         {view && view !== "projects" && world.current && <IslandPanel key={view} view={view} player={world.current.player()}

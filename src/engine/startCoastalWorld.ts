@@ -22,8 +22,7 @@ export function startCoastalWorld(
   onInput: (input: InputState) => void,
   onSocialChange: (social: CoastalSocialActive | null) => void,
   onLocation: (location: PortfolioId | "map" | null) => void,
-  onOpen: (location: PortfolioId | "map") => void,
-  projectPrompt: { current: HTMLButtonElement | null }
+  onOpen: (location: PortfolioId | "map") => void
 ) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
@@ -69,7 +68,6 @@ export function startCoastalWorld(
   const workshop = areas.workshop;
   const closeUp = new THREE.PerspectiveCamera(26, 1, 0.1, 180);
   const focus = new THREE.Vector3();
-  const projected = new THREE.Vector3();
   const sky = new THREE.Color(0x87d9f6);
   const sea = scene.background.clone();
   let inspecting = false, transition = 0;
@@ -77,7 +75,7 @@ export function startCoastalWorld(
     const t = transition * transition * (3 - 2 * transition);
     const aspect = camera.right / camera.top;
     const distance = workshop.eye.distanceTo(workshop.target);
-    const height = Math.max(5.45, 11.2 / aspect) * workshop.root.scale.x;
+    const height = Math.max(6.4, 12.6 / aspect);
     focus.lerpVectors(controls.target, workshop.target, t);
     closeUp.position.lerpVectors(camera.position, workshop.eye, t);
     closeUp.lookAt(focus);
@@ -92,6 +90,8 @@ export function startCoastalWorld(
     }
     closeUp.projectionMatrixInverse.copy(projection).invert();
     (scene.background as THREE.Color).lerpColors(sea, sky, t);
+    // A truck parked at the garage door can obscure the bottom row of controls.
+    driver.setVisible(t < 0.72);
     renderer.render(scene, closeUp);
   }
   let nearby: PortfolioId | "map" | null = null;
@@ -120,6 +120,16 @@ export function startCoastalWorld(
   function follow(blend: number) {
     target.copy(driver.position);
     target.y += 0.48;
+    // Frame the building and its approach together when parked in the forecourt.
+    for (const site of portfolioSites) {
+      const distance = Math.hypot(site.x - target.x, site.z - target.z);
+      const amount = 1 - THREE.MathUtils.smoothstep(distance, 4, 11);
+      // The angled roofs extend to the right in the fixed driving view.
+      if (site.id === "work") target.x += 1.25 * amount;
+      if (site.id === "projects") target.x += 0.74 * amount;
+      target.z -= amount * 3.22;
+      target.y += amount * 0.6;
+    }
     controls.target.lerp(target, blend);
     camera.position.copy(controls.target).add(offset);
     if (camShake > 0.003) {
@@ -182,6 +192,7 @@ export function startCoastalWorld(
   }
   function hoverArea(event: MouseEvent) {
     if (inspecting && transition === 1) canvas.style.cursor = workshop.pick(pointerRay(event)) ? "pointer" : "";
+    else if (!paused && !transition) canvas.style.cursor = areas.pick(pointerRay(event)) ? "pointer" : "";
   }
   function pickArea(event: MouseEvent) {
     if (paused) return;
@@ -263,14 +274,6 @@ export function startCoastalWorld(
       nearby = location;
       onLocation(location);
     }
-    if (location === "projects" && projectPrompt.current) {
-      camera.updateMatrixWorld();
-      projected.copy(workshop.anchor).project(camera);
-      const prompt = projectPrompt.current;
-      prompt.style.left = `${(projected.x + 1) * 50}%`;
-      prompt.style.top = `${(1 - projected.y) * 50}%`;
-      prompt.hidden = projected.z > 1 || projected.z < -1;
-    }
     const nextSocial = socialsPlaza.step(time.value, driver.position.x, driver.position.z);
     if ((nextSocial?.id ?? null) !== (activeSocial?.id ?? null)) {
       activeSocial = nextSocial;
@@ -295,6 +298,7 @@ export function startCoastalWorld(
     travel(site: Destination) {
       clearInput();
       transition = 0;
+      driver.setVisible(true);
       (scene.background as THREE.Color).copy(sea);
       camShake = 0;
       driver.travel(site.x, site.z, site.heading);

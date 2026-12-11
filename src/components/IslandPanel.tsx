@@ -70,6 +70,14 @@ export function IslandPanel({ view, player, close, travel }: IslandPanelProps) {
         </header>
         {view === "map" && <IslandMap player={player} travel={travel} />}
         {view === "work" && <Work />}
+        {view === "about" && <article className="work-summary">
+          <h3>Prinson Royal Nazareth</h3>
+          <p>I’m a developer who builds tools for other developers. My projects include a 3D codebase explorer, a local voice assistant and a coding agent.</p>
+          <p>I care about clean code, thoughtful typography and self-hosted software that keeps you in control of your data.</p>
+          <a className="island-link" href="https://github.com/PRN-6" target="_blank" rel="noopener noreferrer">
+            Explore my GitHub <span aria-hidden="true">↗</span>
+          </a>
+        </article>}
         {view === "contact" && <div className="island-links">
           {CHANNELS.map(item => (
             <a className="island-link" key={item.id} href={item.href} target={item.id === "email" ? "_self" : "_blank"} rel="noopener noreferrer">

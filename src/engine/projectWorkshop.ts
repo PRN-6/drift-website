@@ -1,180 +1,144 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { ObstacleOBB } from "../types/arena.ts";
-import { groundHeight, portfolioSites } from "./coastalLayout.ts";
+import { createStop, gold, ink, silver } from "./rallyScenery.ts";
 
-// Sample artwork and lettering from folio-2025, independent of the portfolio data.
+// Existing sample gallery from folio-2025, independent of the portfolio data.
 const exhibits = [
   { title: "Three.js Journey", sign: "Three.js\nJourney", domain: "threejs-journey.com",
-    gallery: "threejs-journey", count: 5, role: "Developer\nFormater", with: "Hervé Studio\nBonhomme Paris" },
+    gallery: "threejs-journey", count: 5, role: "Developer\nInstructor", with: "Hervé Studio\nBonhomme Paris" },
   { title: "Bonhomme | 10 ans", sign: "Bonhomme\n10 ans", domain: "anniversary.bonhommeparis.com",
     gallery: "bonhomme-10-ans", count: 4, role: "WebGL developer", with: "Bonhomme Paris" },
   { title: "Citrix / Redbull", sign: "Citrix\nRedbull", domain: "thenewmobileworkforce.imm-g-prod.com",
     gallery: "citrix-redbull", count: 3, role: "WebGL developer", with: "Damien Doussaud\nQuentin Leclercq" },
 ];
 
-const site = portfolioSites.find(s => s.id === "projects")!;
-const base = "/folio-env/projects/";
 const wrap = THREE.MathUtils.euclideanModulo;
 
 export function createProjectWorkshop(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
-  const root = new THREE.Group();
-  root.name = "Projects workshop";
-  root.position.set(site.x, groundHeight(site.x, site.z), site.z);
-  root.rotation.y = -0.18;
-  root.scale.setScalar(1.38);
-  scene.add(root);
-  // The GLB is centred on the original interaction point. Keep its camera offsets in that space.
-  const eye = root.localToWorld(new THREE.Vector3(4.65, 4, 4.85));
-  const target = root.localToWorld(new THREE.Vector3(-3, 1.6, -4.6));
-  const anchor = root.localToWorld(new THREE.Vector3(0, 1.5, 0));
-  const textures = new Set<THREE.Texture>();
+  const stop = createStop(scene, obstacles, "projects", 0.12);
+  const { root, box, label, checks, tyres, cone, collider, panel } = stop;
+  const eye = root.localToWorld(new THREE.Vector3(0, 3.89, 10.3));
+  const target = root.localToWorld(new THREE.Vector3(0, 2.86, -2.44));
+  const controls = new Map<THREE.Object3D, () => void>();
+  const paint = 0x375273;
+  // Ribbed pit garage with a timing screen between two equipment lockers.
+  box(0, 0.02, -3.59, 12.72, 0.2, 6.06, 0x514f5c, 0.08);
+  box(0, 2.5, -4.51, 11.69, 4.86, 3.84, ink, 0.09);
+  box(0, 4.98, -4.49, 12.18, 0.84, 4.47, paint, 0.13);
+  box(0, 5.44, -4.49, 12.36, 0.17, 4.58, gold, 0.07);
+  for (let i = -13; i <= 13; i++) box(i * 0.44, 5.55, -4.49, 0.062, 0.075, 4.24, 0xe58c26);
+  label("PROJECTS", 0, 4.99, -2.23, 6.1, 0.84, "#27394d");
+  for (const s of [-1, 1]) {
+    checks(s * 4.47, 4.98, -2.23, 0.24, 10, 3);
+    box(s * 5.81, 2.39, -2.53, 0.34, 4.52, 0.51, gold, 0.065);
+    box(s * 3.07, 2.39, -2.52, 0.15, 4.52, 0.31, silver);
+    box(s * 4.41, 2.57, -2.53, 2.44, 3.85, 0.31, paint, 0.06);
+    for (let i = 0; i < 4; i++) {
+      box(s * 4.4, 0.38 + i * 0.28, -2.22, 2.29, 0.25, 0.46, ink);
+      box(s * 4.4, 0.46 + i * 0.28, -1.976, 1.74, 0.045, 0.04, silver);
+    }
+    box(s * 4.4, 1.46, -2.21, 2.4, 0.11, 0.56, gold);
+    box(s * 4.41, 4.36, -2.31, 2.1, 0.09, 0.11, 0xffecb6);
+    tyres(5.4 * s, -1.29, s > 0 ? 3 : 4, 0.13);
+    cone(6.18 * s, -0.23);
+  }
+  box(0, 2.53, -2.51, 5.97, 3.7, 0.34, 0x171825, 0.08);
+  collider(0, -4.35, 11.94, 4.26);
+  for (const s of [-1, 1]) collider(s * 5.42, -1.47, 1.28, 1.53);
+
   const loader = new THREE.TextureLoader();
   const slides = new Map<string, THREE.Texture>();
-  const controls = new Map<THREE.Object3D, () => void>();
-  const labels = new Map<string, THREE.CanvasTexture>();
-  const screen = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  const dots: THREE.Mesh[] = [];
-  const active = new THREE.MeshBasicMaterial({ color: 0xffe5db, side: THREE.DoubleSide });
-  const idle = new THREE.MeshBasicMaterial({ color: 0xcc5683, side: THREE.DoubleSide });
-  let disposed = false, exhibit = 0, slide = 0;
-
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(5.68, 3.19), new THREE.MeshBasicMaterial());
+  screen.position.set(0, 2.62, -2.323);
+  root.add(screen);
+  const wings = [-1, 1].map(s => {
+    const face = panel(s * 4.42, 2.97, -2.35, 2.32, 2.48);
+    controls.set(face.mesh, () => select(exhibit + s));
+    return face;
+  });
+  const footer = panel(0, 0.58, -2.297, 5.86, 0.7);
+  let exhibit = 0, slide = 0;
   function showImage(index: number) {
     const item = exhibits[exhibit];
     slide = wrap(index, item.count);
-    const path = base + item.gallery + "-" + (slide + 1) + ".png";
-    let texture = slides.get(path);
+    const url = "/folio-env/projects/" + item.gallery + "-" + (slide + 1) + ".png";
+    let texture = slides.get(url);
     if (!texture) {
-      texture = loader.load(path);
-      texture.flipY = false;
+      texture = loader.load(url);
       texture.colorSpace = THREE.SRGBColorSpace;
-      slides.set(path, texture);
-      textures.add(texture);
+      slides.set(url, texture);
     }
-    screen.map = texture;
+    screen.material.map = texture;
+    const { ctx, texture: footerTexture } = footer;
+    const { width, height } = ctx.canvas;
+    ctx.fillStyle = "#191a28";
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = "#fff4dc";
+    ctx.textAlign = "center";
+    ctx.font = "bold 33px Arial";
+    ctx.fillText(item.title, width / 2, 34, width - 180);
+    ctx.fillStyle = "#ffc045";
+    ctx.font = "22px Arial";
+    ctx.fillText(item.domain, width / 2, 69, width - 185);
+    footerTexture.needsUpdate = true;
     dots.forEach((dot, i) => {
       dot.visible = i < item.count;
-      dot.position.x = (i - (item.count - 1) / 2) * 0.2;
-      dot.material = i === slide ? active : idle;
+      dot.position.x = (i - (item.count - 1) / 2) * 0.28;
+      dot.material.color.setHex(i === slide ? gold : 0x797988);
     });
   }
-
-  function write(name: string, text: string) {
-    const texture = labels.get(name)!;
-    const ctx = (texture.image as HTMLCanvasElement).getContext("2d")!;
-    const { width, height } = ctx.canvas;
-    const lines = text.split("\n");
-    ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = "#ffe4e0";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    const line = height / Math.max(lines.length, name === "labelinner003" || name === "labelinner004" ? 1 : 2);
-    ctx.font = `700 ${line * 0.91}px "Amatic SC", "Arial Narrow", sans-serif`;
-    lines.forEach((value, i) => ctx.fillText(value, width / 2, height / 2 + (i - (lines.length - 1) / 2) * line, width * 0.96));
-    texture.needsUpdate = true;
-    return ctx.measureText(text).width / width;
-  }
-
   function select(index: number) {
     exhibit = wrap(index, exhibits.length);
-    const item = exhibits[exhibit];
-    write("labelinner003", item.title);
-    write("labelinner002", exhibits[wrap(exhibit - 1, exhibits.length)].sign);
-    write("labelinner001", exhibits[(exhibit + 1) % exhibits.length].sign);
-    write("labelrole", item.role);
-    write("labelwith", item.with);
-    const width = write("labelinner004", item.domain);
-    root.getObjectByName("panel")!.scale.x = Math.min(4, width * 4 + 0.2);
+    const current = exhibits[exhibit];
+    wings.forEach(({ ctx, texture }, i) => {
+      const { width, height } = ctx.canvas;
+      const next = exhibits[wrap(exhibit + (i ? 1 : -1), exhibits.length)];
+      ctx.fillStyle = "#202536";
+      ctx.fillRect(0, 0, width, height);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#ffc045";
+      ctx.font = "bold 20px monospace";
+      ctx.fillText(i ? "TEAM" : "ROLE", width / 2, 29);
+      ctx.fillStyle = "#fff4dc";
+      ctx.font = "bold 25px Arial";
+      (i ? current.with : current.role).split("\n").forEach((line, j) => ctx.fillText(line, width / 2, 65 + j * 30, width - 18));
+      ctx.fillStyle = "#344865";
+      ctx.fillRect(0, 123, width, height - 123);
+      ctx.fillStyle = "#fff4dc";
+      ctx.font = "bold 28px Arial";
+      next.sign.split("\n").forEach((line, j) => ctx.fillText(line, width / 2, 160 + j * 30, width - 14));
+      ctx.fillStyle = "#ffc045";
+      ctx.font = "bold 72px Arial";
+      ctx.fillText(i ? "→" : "←", width / 2, 265);
+      texture.needsUpdate = true;
+    });
     showImage(0);
   }
-
-  const ready = new GLTFLoader().loadAsync("/folio-env/models/projects.glb").then(({ scene: model }) => {
-    const original = new Set<THREE.MeshStandardMaterial>();
-    model.traverse(node => {
-      if (!(node instanceof THREE.Mesh)) return;
-      const material = node.material as THREE.MeshStandardMaterial;
-      original.add(material);
-      if (material.map) textures.add(material.map);
-      if (disposed) { node.geometry.dispose(); return; }
-      node.castShadow = node.receiveShadow = material.name === "palette";
-      if (node.name === "screen") node.material = screen;
-      else if (node.name.startsWith("label")) {
-        const canvas = document.createElement("canvas");
-        node.geometry.computeBoundingBox();
-        const size = node.geometry.boundingBox.getSize(new THREE.Vector3());
-        canvas.width = Math.round(size.x * 384);
-        canvas.height = Math.round(size.z * 384);
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.flipY = false;
-        texture.colorSpace = THREE.SRGBColorSpace;
-        textures.add(texture);
-        labels.set(node.name, texture);
-        node.material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-      } else if (material.name === "emissiveOrangeRadialGradient") {
-        node.material = new THREE.MeshBasicMaterial({ color: 0xffad36 });
-      } else if (material.name === "palette") {
-        material.map!.magFilter = THREE.NearestFilter;
-        material.roughness = 1;
-      }
-    });
-    if (disposed) {
-      original.forEach(m => m.dispose());
-      textures.forEach(t => t.dispose());
-      return;
-    }
-    root.add(model);
-    const get = (name: string) => model.getObjectByName(name)!;
-    for (const name of ["urlHit", "at", "cssda", "awwwards", "refBlackBoard002",
-      "refBlackboardLabelsGamepadPlaystation", "refBlackboardLabelsGamepadXbox"]) get(name).visible = false;
-    get("role").position.y = 0.38;
-    get("with").position.y = -0.37;
-    get("fwa").position.set(0, 0, 0);
-    get("refPagination").children[0].children.forEach((dot, index) => {
-      dots.push(dot as THREE.Mesh);
-      controls.set(dot, () => showImage(index));
-    });
-    controls.set(get("refArrowPreviousImage"), () => showImage(slide - 1));
-    controls.set(get("refArrowNextImage"), () => showImage(slide + 1));
-    controls.set(get("refPrevious"), () => select(exhibit - 1));
-    controls.set(get("refNext"), () => select(exhibit + 1));
-    controls.set(get("screen"), () => showImage(slide + 1));
-    model.updateWorldMatrix(true, true);
-    // The original Blender scene includes oriented collision boxes for each prop.
-    model.traverseVisible(node => {
-      if (!node.name.startsWith("cuboid")) return;
-      const { x, z } = node.getWorldPosition(new THREE.Vector3());
-      const size = node.getWorldScale(new THREE.Vector3());
-      const forward = node.getWorldDirection(new THREE.Vector3());
-      obstacles.push({ x, z, hx: size.x / 2, hz: size.z / 2, heading: Math.atan2(forward.x, forward.z) });
-    });
-    const used = new Set<THREE.Material>();
-    model.traverse(node => { if (node instanceof THREE.Mesh) used.add(node.material); });
-    original.forEach(m => { if (!used.has(m)) m.dispose(); });
-    select(0);
-    void document.fonts.load('700 48px "Amatic SC"').then(() => {
-      if (!disposed) { const current = slide; select(exhibit); showImage(current); }
-    });
+  const dots = Array.from({ length: Math.max(...exhibits.map(item => item.count)) }, (_, i) => {
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.089, 16), new THREE.MeshBasicMaterial());
+    dot.position.set(0, 4.38, -2.31);
+    root.add(dot);
+    controls.set(dot, () => showImage(i));
+    return dot;
   });
-
+  for (const dir of [-1, 1]) {
+    const arrow = label(dir < 0 ? "‹" : "›", dir * 2.57, 0.58, -2.28, 0.65, 0.64, "#ffbc34", "#282434");
+    controls.set(arrow, () => showImage(slide + dir));
+  }
+  controls.set(screen, () => showImage(slide + 1));
+  select(0);
+  stop.finish();
   return {
-    root, eye, target, anchor, ready,
-    navigate(direction: number) { if (controls.size) select(exhibit + direction); },
+    root, eye, target,
+    navigate(direction: number) { select(exhibit + direction); },
     pick(ray: THREE.Raycaster) {
-      for (const hit of ray.intersectObject(root, true)) {
-        let node: THREE.Object3D | null = hit.object;
-        while (node && node.visible) {
-          const action = controls.get(node);
-          if (action) return action;
-          node = node.parent;
-        }
+      for (const hit of ray.intersectObjects([...controls.keys()], false)) {
+        if (hit.object.visible) return controls.get(hit.object);
       }
     },
     dispose() {
-      disposed = true;
-      textures.forEach(texture => texture.dispose());
-      active.dispose();
-      idle.dispose();
-      screen.dispose();
+      slides.forEach(texture => texture.dispose());
+      stop.dispose();
     },
   };
 }

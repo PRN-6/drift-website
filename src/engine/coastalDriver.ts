@@ -235,6 +235,7 @@ export function createCoastalDriver(
   }
   return {
     position: car.pos, get heading() { return car.heading; }, ready, update, reset, travel,
+    setVisible(visible: boolean) { if (rig) rig.root.visible = visible; },
     dispose() {
       disposed = true;
       if (rig) { scene.remove(rig.root); releaseCarModel(rig.root); }
