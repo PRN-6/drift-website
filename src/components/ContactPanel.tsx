@@ -1,55 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useArenaStore } from "../store/useArenaStore.ts";
-import type { ContactChannelId } from "../types/arena.ts";
 
-interface ChannelInfo {
-  id: ContactChannelId;
-  num: string;
-  label: string;
-  handle: string;
-  href: string;
-  colorClass: string;
-  description: string;
-}
-
-const CHANNELS: ChannelInfo[] = [
-  {
-    id: "email",
-    num: "01",
-    label: "EMAIL",
-    handle: "prinsonroyal1@gmail.com",
-    href: "mailto:prinsonroyal1@gmail.com",
-    colorClass: "text-sky-600",
-    description: "Direct inbox for project inquiries, roles, or quick engineering chats.",
-  },
-  {
-    id: "github",
-    num: "02",
-    label: "GITHUB",
-    handle: "github.com/PRN-6",
-    href: "https://github.com/PRN-6",
-    colorClass: "text-emerald-600",
-    description: "Explore shipped source code, open repositories, and commit history.",
-  },
-  {
-    id: "linkedin",
-    num: "03",
-    label: "LINKEDIN",
-    handle: "in/prinson-nazareth",
-    href: "https://www.linkedin.com/in/prinson-nazareth/",
-    colorClass: "text-blue-600",
-    description: "Connect for full-time opportunities, architecture roles, or collaborations.",
-  },
-  {
-    id: "x",
-    num: "04",
-    label: "X / TWITTER",
-    handle: "@leozodiac66",
-    href: "https://x.com/leozodiac66",
-    colorClass: "text-red-600",
-    description: "Short build logs, UI experiments, and shipping updates.",
-  },
-];
+import { CHANNELS } from "../portfolioData.ts";
 
 export function ContactPanel() {
   const inContactZone = useArenaStore((s) => s.inContactZone);

@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { startCoastalWorld } from "./engine/startCoastalWorld.ts";
 import type { CoastalSocialActive } from "./engine/coastalSocialsPlaza.ts";
 
+import { IslandPanel, type IslandView } from "./components/IslandPanel.tsx";
 import { DrivingTouchControls } from "./components/MobileControls.tsx";
 import type { InputState } from "./types/arena.ts";
 
 export function App() {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const projectPrompt = useRef<HTMLButtonElement>(null);
   const world = useRef<ReturnType<typeof startCoastalWorld> | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "carError" | "graphicsError">("loading");
+  const [view, setView] = useState<IslandView | null>(null);
+  const [nearby, setNearby] = useState<IslandView | null>(null);
   const [activeSocial, setActiveSocial] = useState<CoastalSocialActive | null>(null);
   const [activeKeys, setActiveKeys] = useState<InputState>({
     forward: false, backward: false, left: false, right: false, handbrake: false,
@@ -21,7 +25,7 @@ export function App() {
     if (!element) return;
     const frame = requestAnimationFrame(() => {
       try {
-        const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial);
+        const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView, projectPrompt);
         world.current = coast;
         void coast.ready.then(() => {
           if (world.current === coast) setStatus("ready");
@@ -40,9 +44,54 @@ export function App() {
       world.current = null;
     };
   }, []);
+  useLayoutEffect(() => {
+    world.current?.setView(view);
+    if (!view && world.current) canvas.current?.focus({ preventScroll: true });
+  }, [view]);
+  useEffect(() => {
+    if (status !== "ready") return;
+    function shortcut(event: KeyboardEvent) {
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.code === "Escape" && view) {
+        event.preventDefault();
+        setView(null);
+      } else if (event.code === "KeyM") {
+        event.preventDefault();
+        setView(view === "map" ? null : "map");
+      } else if (!view && nearby && (event.code === "KeyE" ||
+        (event.code === "Enter" && !(event.target instanceof HTMLButtonElement)))) {
+        event.preventDefault();
+        setView(nearby);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [nearby, status, view]);
+
   return (
-    <main className="coast">
-      <canvas ref={canvas} tabIndex={0} aria-label="Coastal drive. Use WASD or arrow keys to drive, Space to drift and R to respawn. Scroll or pinch to zoom." />
+    <main className={view === "projects" ? "coast viewing-projects" : "coast"}>
+      <canvas ref={canvas} tabIndex={0} aria-label="Coastal drive. Use WASD or arrow keys to drive, Space to drift and R to respawn. M opens the island map. E opens a nearby area. Scroll or pinch to zoom." />
+      <div className="coast-edge-blur" aria-hidden="true" />
+      {status === "ready" && <>
+        {view === "projects" ?
+          <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label="Leave Projects" onClick={() => setView(null)}>×</button> :
+          <button className="map-trigger" type="button" title="Island map (M)" aria-label="Open island map"
+            onClick={() => setView("map")}><img src="/folio-env/map.svg" alt="" /><span>Map</span><kbd>M</kbd></button>}
+        {nearby === "projects" && !view && <button type="button" ref={projectPrompt} className="project-prompt"
+          aria-label="Projects (Enter)" onClick={() => setView("projects")}>
+          <span>Projects</span>
+          <svg width="62" height="62" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+            <path fill="#2b202f" d="M32 0 64 32 32 64 0 32Z" />
+            <path stroke="white" strokeWidth="3" d="M32 9 55 32 32 55 9 32Z" />
+            <path stroke="white" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" d="M38 24v12H25m5-5-5 5 5 5" />
+          </svg>
+        </button>}
+        {nearby && nearby !== "projects" && !view && <button type="button" className="area-prompt" onClick={() => setView(nearby)}>
+          <span>{nearby === "map" ? "Island map" : nearby}</span><kbd>E</kbd>
+        </button>}
+        {view && view !== "projects" && world.current && <IslandPanel key={view} view={view} player={world.current.player()}
+          close={() => setView(null)} travel={site => { world.current?.travel(site); setView(null); }} />}
+      </>}
       {status === "ready" && activeSocial && (
         <div className="coast-social-prompt" role="region" aria-label="Active social link">
           <span className="coast-social-tag">{activeSocial.platform}</span>
@@ -55,11 +104,11 @@ export function App() {
           </button>
         </div>
       )}
-      {status === "ready" && <div className="coast-driving"><DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} /></div>}
+      {status === "ready" && !view && <div className="coast-driving"><DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} /></div>}
       {status === "graphicsError" ? <p className="coast-tools" role="alert">This landscape needs WebGL 2. Enable hardware acceleration and reload.</p> :
         status === "carError" ? <div className="coast-tools" role="alert">Car failed to load. <button type="button" onClick={() => location.reload()}>Retry</button></div> :
         status === "loading" ? <p className="coast-tools coast-loading" role="status">Loading Rally Truck...</p> :
-        <div className="coast-tools">
+        !view && <div className="coast-tools">
           <span className="coast-key-hint">WASD / arrows to drive | Space to drift</span>
           <button type="button" onClick={() => { world.current?.reset(); canvas.current?.focus(); }} aria-label="Respawn car" title="Respawn car (R)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">

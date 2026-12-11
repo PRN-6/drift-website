@@ -1,49 +1,6 @@
 import { useArenaStore } from "../store/useArenaStore.ts";
-import type { WorkProductId } from "../types/arena.ts";
 
-interface ProductDetail {
-  id: WorkProductId;
-  code: string;
-  name: string;
-  tagline: string;
-  accentBadge: string;
-  summary: string;
-  highlights: string[];
-  repoUrl: string;
-}
-
-const PRODUCTS: ProductDetail[] = [
-  {
-    id: "web66",
-    code: "CENTER BOARD",
-    name: "WEB66",
-    tagline: "AST VISUALIZER & ARCHITECTURE RADAR",
-    accentBadge: "LIVE AST ORBIT",
-    summary: "Turns raw codebases into living, explorable 3D celestial orbit graphs.",
-    highlights: ["48-module interactive dependency radar", "Real-time symbol call edges", "Zero circular-dependency analyzer"],
-    repoUrl: "https://github.com/PRN-6?tab=repositories",
-  },
-  {
-    id: "privacy68",
-    code: "LEFT BOARD",
-    name: "PRIVACY68",
-    tagline: "EDGE-NATIVE AI VOICE ASSISTANT",
-    accentBadge: "42ms LOCAL SILICON",
-    summary: "100% local, zero-telemetry desktop speech automation on device silicon.",
-    highlights: ["On-device Whisper NPU speech capture", "Private local LLM intent routing", "Instant offline desktop command execution"],
-    repoUrl: "https://github.com/PRN-6?tab=repositories",
-  },
-  {
-    id: "code68",
-    code: "RIGHT BOARD",
-    name: "CODE68",
-    tagline: "AUTONOMOUS AI CODING AGENT",
-    accentBadge: "SANDBOXED AST",
-    summary: "Cloud reasoning meets sandboxed local AST execution and terminal tooling.",
-    highlights: ["Deterministic multi-file AST edits", "Automated typecheck & runtime checks", "Isolated local shell tool runner"],
-    repoUrl: "https://github.com/PRN-6?tab=repositories",
-  },
-];
+import { PRODUCTS } from "../portfolioData.ts";
 
 export function WorkShowcasePanel() {
   const inWorkZone = useArenaStore((s) => s.inWorkZone);

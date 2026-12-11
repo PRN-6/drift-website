@@ -1,0 +1,83 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { destinations, islandAtlas, mapPosition, type Destination } from "../engine/coastalMap.ts";
+import { portfolioSites, type PortfolioId } from "../engine/coastalLayout.ts";
+import { CHANNELS, PRODUCTS } from "../portfolioData.ts";
+
+export type IslandView = PortfolioId | "map";
+interface IslandPanelProps {
+  view: Exclude<IslandView, "projects">;
+  player: { x: number; z: number; heading: number };
+  close: () => void;
+  travel: (destination: Destination) => void;
+}
+
+function IslandMap({ player, travel }: Pick<IslandPanelProps, "player" | "travel">) {
+  const image = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const source = islandAtlas();
+    const target = image.current!;
+    target.width = source.width;
+    target.height = source.height;
+    target.getContext("2d")!.drawImage(source, 0, 0);
+  }, []);
+  return <>
+    <div className="island-chart">
+      <canvas ref={image} aria-label="Island coastline, rally trails and forest" />
+      {destinations.map(site => (
+        <button type="button" className="island-pin" key={site.id} style={mapPosition(site.x, site.z)}
+          aria-label={`Travel to ${site.label}`} onClick={() => travel(site)}>
+          <span>{site.label}</span>
+        </button>
+      ))}
+      <img className="map-truck" src="/folio-env/player.webp" alt="Your truck"
+        style={{ ...mapPosition(player.x, player.z), transform: `translate(-50%, -50%) rotate(${Math.PI / 2 - player.heading}rad)` }} />
+    </div>
+    <p className="map-help">Select a destination to travel there.</p>
+  </>;
+}
+
+function Work() {
+  const [active, setActive] = useState(PRODUCTS[0]);
+  return <>
+    <div className="work-picker">
+      {PRODUCTS.map(product => <button type="button" key={product.id} aria-pressed={active.id === product.id}
+        onClick={() => setActive(product)}>{product.name}</button>)}
+    </div>
+    <article className="work-summary" aria-live="polite">
+      <h3>{active.tagline}</h3>
+      <p>{active.summary}</p>
+      <ul>{active.highlights.map(point => <li key={point}>{point}</li>)}</ul>
+    </article>
+  </>;
+}
+
+export function IslandPanel({ view, player, close, travel }: IslandPanelProps) {
+  const modal = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = modal.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  const title = view === "map" ? "Island map" : portfolioSites.find(site => site.id === view)?.label;
+  return (
+    <dialog className={`island-dialog island-${view}`} ref={modal} aria-labelledby="island-title"
+      onCancel={event => { event.preventDefault(); close(); }}
+      onClick={event => { if (event.target === event.currentTarget) close(); }}>
+      <section>
+        <header>
+          <h2 id="island-title">{title}</h2>
+          <button type="button" aria-label="Close" onClick={close}>&times;</button>
+        </header>
+        {view === "map" && <IslandMap player={player} travel={travel} />}
+        {view === "work" && <Work />}
+        {view === "contact" && <div className="island-links">
+          {CHANNELS.map(item => (
+            <a className="island-link" key={item.id} href={item.href} target={item.id === "email" ? "_self" : "_blank"} rel="noopener noreferrer">
+              <span><small>{item.label}</small>{item.handle}</span><span aria-hidden="true">↗</span>
+            </a>
+          ))}
+        </div>}
+      </section>
+    </dialog>
+  );
+}

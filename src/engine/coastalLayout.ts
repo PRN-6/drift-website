@@ -1,4 +1,5 @@
 import { MathUtils } from "three";
+import { rallyAt } from "./coastalRally.ts";
 
 // Driving bounds, surrounded by enough ocean for the widest follow-camera view.
 export const coast = { halfWidth: 160, halfDepth: 112, tileSize: 32, oceanMargin: 64 } as const;
@@ -13,7 +14,22 @@ function coastalBend(x: number) {
   return smooth(Math.abs(x), 38, 68) * (4.5 * Math.sin(x * 0.055) + 2.6 * Math.sin(x * 0.094));
 }
 
-// The inlet closes into dry headlands at both ends. Beyond the outer loop the island slopes into the sea.
+// Two rivers enter the lagoon from the north and two outlets wind down to the sea.
+function riverBank(x: number, z: number) {
+  if (Math.abs(x) < 6 || Math.abs(x) > 112) return Infinity;
+  const east = x > 0;
+  const northX = east
+    ? 72 + 5 * Math.sin(z * 0.086) + 2.2 * Math.sin(z * 0.19) - 9 * smooth(-z, 35, 59)
+    : -79 + 5.5 * Math.sin(z * 0.10) + 2.3 * Math.sin(z * 0.17);
+  const southX = east
+    ? 43 + 7 * Math.sin(z * 0.084) + 3 * Math.cos(z * 0.17)
+    : -42 + 6 * Math.sin(z * 0.098) - 3.5 * Math.cos(z * 0.16);
+  const width = 4.25 + 0.9 * Math.cos(z * 0.21 + (east ? 0 : 2)) + 0.45 * Math.sin(z * 0.52);
+  const north = Math.hypot(x - northX, Math.max(0, z - (east ? 3 : 9))) - width;
+  const south = Math.hypot(x - southX, Math.max(0, 7 - z)) - width * 1.1;
+  return Math.min(north, south);
+}
+
 export function bankDistance(x: number, z: number) {
   const bend = coastalBend(x);
   const north = 1.3 + 2.2 * Math.sin(x * 0.21 + 0.4) + 1.4 * Math.sin(x * 0.47 - 0.6) + bend;
@@ -22,7 +38,7 @@ export function bankDistance(x: number, z: number) {
   const inlet = Math.hypot(Math.max(0, Math.abs(x) - 81), z - middle) - half;
   const ocean = -roundedBox(x, z, coast.halfWidth - 4, coast.halfDepth - 4, 31)
     + 1.6 * Math.sin(x * 0.16 + z * 0.07) + 1.1 * Math.cos(z * 0.19);
-  return Math.min(inlet, ocean);
+  return Math.min(inlet, ocean, riverBank(x, z));
 }
 
 export const SOCIAL_PLAZA = { x: 45.0, z: -27.5, radius: 17.0 } as const;
@@ -35,6 +51,25 @@ function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz:
   return Math.hypot(px - (ax + vx * t), pz - (az + vz * t));
 }
 
+export const portfolioSites = [
+  { id: "projects", label: "Projects", x: -53, z: -28, entryX: -53, entryZ: -5 },
+  { id: "work", label: "Work", x: -72, z: 29, entryX: -72, entryZ: 47 },
+  { id: "contact", label: "Contact", x: 87, z: -62, entryX: 107, entryZ: -62 },
+] as const;
+export type PortfolioId = typeof portfolioSites[number]["id"];
+export const mapStand = { x: 7.8, z: -10.3 };
+
+function portfolioDistance(x: number, z: number) {
+  let distance = Infinity;
+  for (const site of portfolioSites) {
+    if (Math.abs(x - site.x) > 30 || Math.abs(z - site.z) > 33) continue;
+    const plaza = Math.hypot(x - site.x, z - site.z) - 9.8;
+    const lane = segDist(x, z, site.x, site.z, site.entryX, site.entryZ) - 2.9;
+    distance = Math.min(distance, plaza, lane);
+  }
+  return distance;
+}
+
 function socialPlazaDistance(x: number, z: number) {
   const circle = Math.hypot(x - SOCIAL_PLAZA.x, z - SOCIAL_PLAZA.z) - SOCIAL_PLAZA.radius;
   const entryA = segDist(x, z, 44.5, -5.3, 45.0, -14.5) - 2.8;
@@ -42,15 +77,13 @@ function socialPlazaDistance(x: number, z: number) {
   return Math.min(circle, entryA, entryB);
 }
 
-export function trailDistance(x: number, z: number) {
-  const bend = coastalBend(x);
-  const shore = Math.abs(z + 6.6 - 2.6 * Math.sin(x * 0.19 + 0.5) - bend) - 1.55;
+export function trailDistance(x: number, z: number, stage = rallyAt(x, z)) {
   const spur = Math.abs(x - 1.3 - 2.7 * Math.sin(z * 0.24)) - 1.85;
-  const south = Math.abs(z - 43 - 5 * Math.sin(x * 0.058) - 2.5 * Math.cos(x * 0.13)) - 2.8;
-  const headlands = Math.abs(Math.abs(x) - 103 - 5 * Math.sin(z * 0.09)) - 3;
+  const headlands = Math.max(Math.abs(Math.abs(x) - 103 - 5 * Math.sin(z * 0.09)) - 2.45,
+    Math.min(z + (x > 0 ? 5 : 15), 48 - z));
   const loop = roundedBox(x + 3 * Math.sin(z * 0.059), z + 4 * Math.sin(x * 0.047), 137, 86, 29);
-  const plaza = socialPlazaDistance(x, z);
-  return Math.min(Math.abs(loop) - 3.4, Math.max(loop, Math.min(shore, spur, south, headlands, plaza)));
+  const plaza = Math.min(socialPlazaDistance(x, z), portfolioDistance(x, z));
+  return Math.min(stage.edge, Math.abs(loop) - 3.4, Math.max(loop, Math.min(spur, headlands, plaza)));
 }
 
 export interface MudBogSpec {
@@ -76,7 +109,12 @@ function rawGroundHeight(x: number, z: number, bank = bankDistance(x, z), grass 
   const plazaFlat = 1 - smooth(socialPlazaDistance(x, z), -0.5, 6.0);
   const hills = smooth(Math.max(Math.abs(z) - 29, Math.abs(x) - 39), 0, 30) * smooth(bank, 3, 19) * (1 - plazaFlat)
     * (1.8 + 1.2 * Math.sin(x * 0.042 + z * 0.036) + 0.65 * Math.cos(z * 0.088));
-  return rise + hills + grass * (0.26 + 0.22 * Math.sin(x * 0.28 + z * 0.17) + 0.18 * Math.cos(z * 0.35));
+  let plateau = 0;
+  for (const site of portfolioSites) {
+    if (Math.abs(x - site.x) > 17 || Math.abs(z - site.z) > 17) continue;
+    plateau = 1 - smooth(Math.hypot(x - site.x, z - site.z), 10, 17);
+  }
+  return rise + hills * (1 - plateau) + grass * (0.26 + 0.22 * Math.sin(x * 0.28 + z * 0.17) + 0.18 * Math.cos(z * 0.35));
 }
 
 const MUD_BOG_DEFS: Array<Omit<MudBogSpec, "rimY" | "waterY">> = [
@@ -144,8 +182,12 @@ export function meadow(x: number, z: number, bank = bankDistance(x, z), trail = 
   return smooth(bank + edge, 0.9, 2.9) * smooth(trail + edge, 0.25, 2.1) * (1 - mud.mudMask);
 }
 
-export function groundHeight(x: number, z: number, bank = bankDistance(x, z), grass = meadow(x, z, bank)) {
-  const baseH = rawGroundHeight(x, z, bank, grass);
+export function groundHeight(x: number, z: number, bank = bankDistance(x, z), grass = meadow(x, z, bank), stage = rallyAt(x, z)) {
+  let baseH = rawGroundHeight(x, z, bank, grass);
+  // Gravel fords lift just the road bed, leaving deeper channels on either side.
+  if (bank < 0) return MathUtils.lerp(baseH, Math.max(baseH, -0.24), 1 - smooth(stage.edge, 0, 3));
+  const rut = 1 - smooth(Math.abs(Math.abs(stage.offset) - 0.86), 0.1, 0.54);
+  baseH -= stage.mud * smooth(bank, 0, 1.5) * (0.035 + rut * 0.065);
   const mud = mudBogAt(x, z);
   if (mud.mudMask <= 0) return baseH;
   const rimLevel = baseH + (mud.rimY - baseH) * mud.mudMask * 0.85;

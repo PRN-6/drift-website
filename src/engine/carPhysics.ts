@@ -510,7 +510,7 @@ export class PlayerDriftPhysics implements VehicleStepState {
     this._surfaceNormal.set(0, 1, 0);
   }
 
-  update(dt: number, input: InputState, ramps: RampDef[] = []): void {
+  update(dt: number, input: InputState, ramps: RampDef[] = [], grip = 1): void {
     if (dt <= 0) return;
 
     const throttle = (input.forward ? 1 : 0) - (input.backward ? 1 : 0);
@@ -540,8 +540,8 @@ export class PlayerDriftPhysics implements VehicleStepState {
       targetWheelAngle,
       handbrake,
       {
-        muFront: 1.42,
-        muRear: 1.15,
+        muFront: 1.42 * grip,
+        muRear: 1.15 * grip,
         engineForce: 16500,
       },
       ramps

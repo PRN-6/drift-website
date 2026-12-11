@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { makeDeterministicRng } from "./folioCanopy.ts";
 
 import { nearCoastalProp } from "./coastalPropSites.ts";
+import { rallyAt } from "./coastalRally.ts";
 
 import { bankDistance, coast, COASTAL_MUD_BOGS, groundHeight, meadow, mudBogAt, trailDistance } from "./coastalLayout.ts";
 
@@ -10,11 +11,12 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
   const landMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   landMat.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader.replace("#include <common>",
-      "#include <common>\nattribute float paving; varying float path; varying vec2 groundXZ;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\npath = paving; groundXZ = position.xz;");
+      "#include <common>\nattribute float paving; attribute vec3 stage; varying vec3 road; varying float path; varying vec2 groundXZ;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\npath = paving; road = stage; groundXZ = position.xz;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>",
       `#include <common>
       varying float path;
+      varying vec3 road;
       varying vec2 groundXZ;
       float sandHash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -29,22 +31,41 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
         float centerPack = smoothstep(0.45, 0.96, path) * 0.08;
         float bermGlow = smoothstep(0.08, 0.42, path) * (1.0 - smoothstep(0.55, 0.92, path)) * 0.06;
         float sandFactor = (sandVar - centerPack + bermGlow);
-        diffuseColor.rgb *= mix(1.0, sandFactor, smoothstep(0.02, 0.35, path));`);
+        diffuseColor.rgb *= mix(1.0, sandFactor, smoothstep(0.02, 0.35, path));
+        // Two worn wheel paths wander slightly across the crown. Wet clay
+        // collects in the ruts and fades out in broken patches at the verge.
+        float wander = 0.11 * sin(groundXZ.x * 0.59 + groundXZ.y * 0.37);
+        float tyre = abs(abs(road.x + wander) - 0.86);
+        float grit = grain - 0.5;
+        float rut = 1.0 - smoothstep(0.12, 0.39, tyre + grit * 0.16);
+        float tread = 1.0 - smoothstep(0.015, 0.055, abs(tyre - 0.14));
+        float churn = sin(groundXZ.x * 3.7 + sin(groundXZ.y * 4.3)) * cos(groundXZ.y * 2.8 + ripple * 1.8);
+        float wet = smoothstep(0.04, 1.0, road.z + road.z * (0.28 * churn + 0.42 * grit));
+        vec3 earth = mix(vec3(0.41, 0.177, 0.072), vec3(0.18, 0.064, 0.029), road.z);
+        earth *= 1.0 + 0.45 * grit + 0.14 * churn + 0.15 * ripple;
+        diffuseColor.rgb = mix(diffuseColor.rgb, earth, wet * 0.96);
+        diffuseColor.rgb *= 1.0 - road.y * ((0.19 + 0.24 * wet) * rut + 0.075 * tread + 0.07 * coarseDune);
+        float sheen = smoothstep(0.55, 0.94, churn + grit * 0.36 + ripple * 0.25) * rut * wet;
+        diffuseColor.rgb += vec3(0.13, 0.135, 0.13) * sheen;`);
   };
   const sea = new THREE.MeshLambertMaterial();
   sea.onBeforeCompile = shader => {
     shader.uniforms.tide = time;
     shader.vertexShader = shader.vertexShader.replace("#include <common>",
-      "#include <common>\nattribute float bank; varying float shore; varying vec2 seaXZ;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nshore = -bank; seaXZ = position.xz;");
+      "#include <common>\nattribute float bank; attribute float ford; varying float crossing; varying float shore; varying vec2 seaXZ;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nshore = -bank; crossing = ford; seaXZ = position.xz;");
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>",
-      "#include <common>\nuniform float tide; varying float shore; varying vec2 seaXZ;")
+      "#include <common>\nuniform float tide; varying float crossing; varying float shore; varying vec2 seaXZ;")
       .replace("#include <color_fragment>", `#include <color_fragment>
         float ripple = sin(seaXZ.x * 2.1 + seaXZ.y * 0.66 + tide * 0.7);
         float d = shore + 0.055 * ripple;
         vec3 shallows = vec3(0.26, 0.59, 0.48);
         vec3 channel = vec3(0.038, 0.165, 0.24);
         diffuseColor.rgb = mix(shallows, channel, smoothstep(-0.2, 3.8, d));
+        float riffle = sin(seaXZ.y * 8.5 + sin(seaXZ.x * 4.0) - tide * 3.2);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.49, 0.43), crossing * 0.83);
+        diffuseColor.rgb += crossing * vec3(0.28, 0.31, 0.27) * smoothstep(0.89, 1.0, riffle)
+          * smoothstep(0.35, 0.8, sin(seaXZ.x * 2.8 + seaXZ.y * 1.6));
         diffuseColor.rgb = mix(vec3(0.81, 0.55, 0.30), diffuseColor.rgb, smoothstep(-0.05, 0.45, d));
         float glint = sin(seaXZ.y * 9.0 + sin(seaXZ.x * 1.2) + tide * 0.7);
         float glintMask = sin(seaXZ.x * 2.7 + seaXZ.y * 0.8) * cos(seaXZ.y * 3.1 - tide * 0.4);
@@ -77,13 +98,20 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
     const points = ground.getAttribute("position");
     const colors = new Float32Array(points.count * 3);
     const paving = new Float32Array(points.count), banks = new Float32Array(points.count);
+    const stages = new Float32Array(points.count * 3), fords = new Float32Array(points.count);
     let wet = false, dry = false, grassy = false;
     for (let i = 0; i < points.count; i++) {
       const x = points.getX(i), z = points.getZ(i);
-      const bank = bankDistance(x, z), trail = trailDistance(x, z);
+      const stage = rallyAt(x, z);
+      const bank = bankDistance(x, z), trail = trailDistance(x, z, stage);
       const bog = mudBogAt(x, z);
       const vegetation = meadow(x, z, bank, trail);
-      const y = groundHeight(x, z, bank, vegetation);
+      const y = groundHeight(x, z, bank, vegetation, stage);
+      const dryLand = smooth(bank, 0.05, 1.75);
+      fords[i] = 1 - smooth(stage.edge, -0.4, 0.9);
+      stages[i * 3] = stage.offset;
+      stages[i * 3 + 1] = fords[i] * dryLand;
+      stages[i * 3 + 2] = stage.mud * dryLand * (1 - bog.wetZone);
       points.setY(i, y);
       banks[i] = bank;
       const roadSand = (1 - smooth(trail, -0.2, 1.35)) * smooth(bank, 0.9, 3.8);
@@ -106,6 +134,7 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
     if (dry) {
       ground.setAttribute("color", new THREE.BufferAttribute(colors, 3));
       ground.setAttribute("paving", new THREE.BufferAttribute(paving, 1));
+      ground.setAttribute("stage", new THREE.BufferAttribute(stages, 3));
       ground.computeVertexNormals();
       const land = new THREE.Mesh(ground, landMat);
       land.receiveShadow = true;
@@ -115,6 +144,7 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
       const water = new THREE.PlaneGeometry(tile, tile, divisions, divisions);
       water.rotateX(-Math.PI / 2).translate(cx, 0, cz);
       water.setAttribute("bank", new THREE.BufferAttribute(banks, 1));
+      water.setAttribute("ford", new THREE.BufferAttribute(fords, 1));
       const surface = new THREE.Mesh(water, sea);
       surface.receiveShadow = true;
       scene.add(surface);
