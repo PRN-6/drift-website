@@ -14,7 +14,7 @@ const exhibits = [
 
 const wrap = THREE.MathUtils.euclideanModulo;
 
-export function createProjectWorkshop(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
+export function createProjectWorkshop(scene: THREE.Scene, obstacles: ObstacleOBB[], manager?: THREE.LoadingManager) {
   const stop = createStop(scene, obstacles, "projects", 0.12);
   const { root, box, label, checks, tyres, collider, panel } = stop;
   const eye = root.localToWorld(new THREE.Vector3(0, 3.89, 10.3));
@@ -43,9 +43,8 @@ export function createProjectWorkshop(scene: THREE.Scene, obstacles: ObstacleOBB
   }
   box(0, 2.53, -2.51, 5.97, 3.7, 0.34, 0x171825, 0.08);
   collider(0, -4.35, 11.94, 4.26);
-  for (const s of [-1, 1]) collider(s * 5.42, -1.47, 1.28, 1.53);
 
-  const loader = new THREE.TextureLoader();
+  const loader = new THREE.TextureLoader(manager);
   const slides = new Map<string, THREE.Texture>();
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(5.68, 3.19), new THREE.MeshBasicMaterial());
   screen.position.set(0, 2.62, -2.323);

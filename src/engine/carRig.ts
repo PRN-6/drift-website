@@ -1271,6 +1271,9 @@ export function setupCarRig(
   let lastBrakeState = -1;
   let cockpitViewActive = false;
   let castShadowActive = true;
+  const _shadowInvQ = new THREE.Quaternion();
+  const _shadowPos = new THREE.Vector3();
+  const _shadowScale = new THREE.Vector3();
 
   return {
     name,
@@ -1321,10 +1324,22 @@ export function setupCarRig(
 
       bodyPivot.rotation.set(-frameData.pitchRad, 0, -frameData.rollRad);
       const aoMat = contactShadow.material as THREE.MeshBasicMaterial;
-      aoMat.opacity = frameData.airborne ? 0.0 : Math.max(0.0, 0.92 * (1.0 - Math.max(0, frameData.pos[1]) * 0.14));
+      const clear = Math.max(0, frameData.groundClearance ?? (frameData.airborne ? Math.max(0, frameData.pos[1]) : 0));
+      if (clear > 0.005) {
+        const shrink = Math.max(0.42, 1.0 - clear * 0.14);
+        _shadowInvQ.copy(carRoot.quaternion).invert();
+        _shadowPos.set(0, -clear + 0.025, 0).applyQuaternion(_shadowInvQ);
+        _shadowScale.set(shrink, 1, shrink);
+        contactShadow.matrix.compose(_shadowPos, _shadowInvQ, _shadowScale);
+        aoMat.opacity = 0.92 / (1.0 + clear * 0.55);
+      } else {
+        contactShadow.matrix.makeTranslation(0, 0.008, 0);
+        aoMat.opacity = Math.max(0.0, 0.92 * (1.0 - Math.max(0, frameData.pos[1]) * 0.14));
+      }
 
-      for (const w of Object.values(wheels)) {
+      for (const [corner, w] of Object.entries(wheels) as Array<[WheelCorner, WheelCornerRig | undefined]>) {
         if (!w) continue;
+        w.steerPivot.position.y = w.localCenter.y + (frameData.wheelOffsets?.[corner] ?? 0);
         if (w.steerable) {
           w.steerPivot.rotation.y = frameData.steerRad;
         }

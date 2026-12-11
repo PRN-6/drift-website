@@ -52,6 +52,7 @@ export function createIntroTruckStage(canvas: HTMLCanvasElement): IntroTruckStag
   let wheelSpinDist = 0;
   const idleYaw = -0.82;
   let yaw = idleYaw;
+  let orbitTime = 0;
 
   const quatHelper = new THREE.Quaternion();
   const eulerHelper = new THREE.Euler(0, 0, 0, "YXZ");
@@ -136,13 +137,16 @@ export function createIntroTruckStage(canvas: HTMLCanvasElement): IntroTruckStag
       camera.lookAt(0, 0.42, 0);
     }
 
-    if (diving && !motion.matches) {
+    if (!diving) {
+      orbitTime = motion.matches ? 0 : orbitTime + dt;
+      yaw = idleYaw + 0.22 * Math.sin(orbitTime * 0.7);
+    } else if (!motion.matches) {
       yaw += dt * 1.4;
       wheelSpinDist += dt * 12.0;
     }
 
     if (rig) {
-      const hoverY = 0 - (diving ? diveProgress * 1.1 : 0);
+      const hoverY = 0.055 * Math.sin(orbitTime * 1.5) - diveProgress * 1.1;
       const pitch = diving ? -diveProgress * 0.42 : 0.03;
       const roll = smoothPx * 0.025;
       eulerHelper.set(pitch, yaw + smoothPx * 0.12, roll);

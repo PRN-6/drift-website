@@ -7,9 +7,9 @@ import { createProjectWorkshop } from "./projectWorkshop.ts";
 import { createStop } from "./rallyScenery.ts";
 import { buildDriverPodium, buildRadioTrailer, buildServicePark } from "./rallyLocations.ts";
 
-export function createPortfolioAreas(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
+export function createPortfolioAreas(scene: THREE.Scene, obstacles: ObstacleOBB[], manager?: THREE.LoadingManager) {
   const targets = new Map<THREE.Object3D, PortfolioId | "map">();
-  const workshop = createProjectWorkshop(scene, obstacles);
+  const workshop = createProjectWorkshop(scene, obstacles, manager);
   targets.set(workshop.root, "projects");
   const stops = [
     { id: "work", build: buildServicePark, yaw: -0.04 },
@@ -23,14 +23,14 @@ export function createPortfolioAreas(scene: THREE.Scene, obstacles: ObstacleOBB[
     targets.set(model.root, id);
     return model;
   });
-  const palette = new THREE.TextureLoader().load("/folio-env/palette.png");
+  const palette = new THREE.TextureLoader(manager).load("/folio-env/palette.png");
   palette.flipY = false;
   palette.colorSpace = THREE.SRGBColorSpace;
   palette.magFilter = THREE.NearestFilter;
   const paint = new THREE.MeshLambertMaterial({ map: palette, side: THREE.DoubleSide });
   const textures: THREE.Texture[] = [palette];
   let disposed = false;
-  const ready = new GLTFLoader().loadAsync("/folio-env/models/islandAreas.glb").then(({ scene: source }) => {
+  const ready = new GLTFLoader(manager).loadAsync("/folio-env/models/islandAreas.glb").then(({ scene: source }) => {
     const parts = new Map<string, THREE.Mesh>();
     source.traverse(node => {
       if (!(node instanceof THREE.Mesh)) return;

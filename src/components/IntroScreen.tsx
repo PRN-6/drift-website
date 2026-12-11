@@ -1,13 +1,19 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import gsap from "gsap";
+import { createIntroBurst } from "../engine/introBurst.ts";
 import { createIntroTruckStage, type IntroTruckStageController } from "../engine/introTruckStage.ts";
 import { CUBE_PROJECTS, PRODUCTS } from "../portfolioData.ts";
 
 interface IntroScreenProps {
-  ready: boolean;
+  status: "loading" | "ready" | "loadError" | "graphicsError";
+  progress: number;
+  onReveal: () => void;
   phase: "idle" | "diving" | "fading";
-  pendingPlay: boolean;
   onPlay: () => void;
 }
+
+const QUOTE_WORDS =
+  "\"If I don't have to do it, I won't. If I have to do it, I'll make it quick.\"".split(" ");
 
 const SOCIAL_BOXES = [
   {
@@ -55,16 +61,34 @@ const PROJECT_ACCENTS = [
   { bg: "#f6e6aa", ink: "#2a220c" },
 ] as const;
 
-export function IntroScreen({ ready, phase, pendingPlay, onPlay }: IntroScreenProps) {
+export function IntroScreen({ status, progress, phase, onReveal, onPlay }: IntroScreenProps) {
+  const screenRef = useRef<HTMLElement>(null);
+  const burstCanvas = useRef<HTMLCanvasElement>(null);
   const truckCanvas = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<IntroTruckStageController | null>(null);
+  const [truck, setTruck] = useState<"loading" | "ready" | "error">("loading");
+  const [revealed, setRevealed] = useState(false);
+  const ready = status === "ready" && truck === "ready";
+  const failed = status.endsWith("Error") || truck === "error";
+  const percent = ready ? 100 : progress;
+  const hasAnimatedTabs = useRef(false);
   const [rightTab, setRightTab] = useState<"projects" | "work">("projects");
 
   useEffect(() => {
     const el = truckCanvas.current;
     if (!el) return;
-    const stage = createIntroTruckStage(el);
+    let stage: IntroTruckStageController;
+    try {
+      stage = createIntroTruckStage(el);
+    } catch {
+      setTruck("error");
+      return;
+    }
     stageRef.current = stage;
+    void stage.ready.then(
+      () => { if (stageRef.current === stage) setTruck("ready"); },
+      () => { if (stageRef.current === stage) setTruck("error"); },
+    );
     return () => {
       stage.dispose();
       stageRef.current = null;
@@ -73,9 +97,161 @@ export function IntroScreen({ ready, phase, pendingPlay, onPlay }: IntroScreenPr
 
   useEffect(() => {
     if (phase === "diving" || phase === "fading") {
+      if (screenRef.current) {
+        gsap.killTweensOf(screenRef.current.querySelectorAll("*"));
+      }
       stageRef.current?.launchDive();
     }
   }, [phase]);
+
+  const percentage = useRef(percent);
+  useLayoutEffect(() => { percentage.current = percent; }, [percent]);
+
+  useLayoutEffect(() => {
+    const root = screenRef.current;
+    const canvas = burstCanvas.current;
+    if (!root || !canvas || failed || phase !== "idle") return;
+    const draw = createIntroBurst(canvas);
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const rotation = () => reduced ? 0 : performance.now() * 0.0016;
+    const paint = () => draw(percentage.current, rotation(), 0);
+    paint();
+    if (!ready) {
+      gsap.ticker.add(paint);
+      return () => gsap.ticker.remove(paint);
+    }
+    const reveal = () => {
+      setRevealed(true);
+      onReveal();
+    };
+    if (reduced) {
+      reveal();
+      return;
+    }
+    const ctx = gsap.context(() => {
+      const clock = { burst: 0 };
+      const opening = gsap.timeline();
+      opening.to(clock, {
+        burst: 1, duration: 0.87, ease: "power2.inOut",
+        onUpdate: () => draw(100, rotation(), clock.burst),
+      }, 0)
+        .call(reveal)
+        .from(".intro-hero-stage", {
+          scale: 0.36, rotation: -12, opacity: 0, duration: 0.95,
+          ease: "power3.out", clearProps: "transform,opacity",
+        }, 0.36)
+        .from(".intro-play-btn", {
+          y: 22, scale: 0.4, opacity: 0, duration: 0.5,
+          ease: "back.out(1.6)", clearProps: "transform,opacity",
+        }, 0.8);
+
+      const tl = gsap.timeline({ defaults: { clearProps: "transform,opacity" } });
+      tl.from(".intro-topbar > *", {
+        y: -14, opacity: 0, duration: 0.42, stagger: 0.06, ease: "power3.out",
+      }, 0)
+        .from(".intro-name-word", {
+          yPercent: 118,
+          rotateZ: 1.5,
+          opacity: 0,
+          duration: 0.58,
+          stagger: 0.065,
+          ease: "power4.out",
+        }, 0.06)
+        .from(".intro-col-left .intro-big-cap", {
+          y: 10,
+          opacity: 0,
+          duration: 0.36,
+          ease: "power3.out",
+        }, 0.16)
+        .from(".intro-quote-block", {
+          borderLeftColor: "rgba(159, 128, 239, 0)",
+          duration: 0.38,
+          ease: "power2.out",
+          clearProps: "borderLeftColor",
+        }, 0.18)
+        .from(".intro-quote-word", {
+          y: 12,
+          opacity: 0,
+          duration: 0.34,
+          stagger: 0.015,
+          ease: "power3.out",
+        }, 0.18)
+        .from(".intro-quote-block cite", {
+          x: -8,
+          opacity: 0,
+          duration: 0.32,
+          ease: "power2.out",
+        }, 0.34)
+        .from(".intro-socials-wrap .intro-block-title", {
+          y: 8,
+          opacity: 0,
+          duration: 0.28,
+          ease: "power2.out",
+        }, 0.22)
+        .from(".intro-ticket", {
+          y: 22,
+          scale: 0.92,
+          opacity: 0,
+          duration: 0.44,
+          stagger: 0.045,
+          ease: "back.out(1.45)",
+        }, 0.25)
+        .from(".intro-milestones", {
+          y: 10,
+          opacity: 0,
+          duration: 0.34,
+          ease: "power2.out",
+        }, 0.46)
+        .from(".intro-right-header > *", {
+          y: 16,
+          opacity: 0,
+          duration: 0.4,
+          stagger: 0.06,
+          ease: "power3.out",
+        }, 0.08)
+        .from(".intro-detail-card", {
+          x: 24,
+          opacity: 0,
+          duration: 0.44,
+          stagger: 0.055,
+          ease: "power3.out",
+        }, 0.22);
+      opening.add(tl, 0.9);
+    }, root);
+
+    return () => ctx.revert();
+  }, [failed, ready, phase, onReveal]);
+
+  // Cascade right-column details cleanly when toggling between PROJECTS and WORK tabs
+  useLayoutEffect(() => {
+    if (!hasAnimatedTabs.current) {
+      hasAnimatedTabs.current = true;
+      return;
+    }
+    const root = screenRef.current;
+    if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    const ctx = gsap.context(() => {
+      gsap.from(".intro-right-stat > *", {
+        y: 12,
+        opacity: 0,
+        duration: 0.28,
+        stagger: 0.03,
+        ease: "power3.out",
+        clearProps: "transform,opacity",
+      });
+      gsap.from(".intro-tab-panel .intro-detail-card", {
+        y: 16,
+        opacity: 0,
+        duration: 0.32,
+        stagger: 0.045,
+        ease: "power3.out",
+        clearProps: "transform,opacity",
+      });
+    }, root);
+
+    return () => ctx.revert();
+  }, [rightTab]);
 
   function handlePointerMove(e: PointerEvent<HTMLDivElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -87,34 +263,60 @@ export function IntroScreen({ ready, phase, pendingPlay, onPlay }: IntroScreenPr
 
   return (
     <section
+      ref={screenRef}
       className={`intro-screen intro-phase-${phase}`}
       aria-label="PRN Island Portfolio Introduction"
       onPointerMove={handlePointerMove}
       onPointerLeave={() => stageRef.current?.setPointerTilt(0, 0)}
     >
+      {failed ? (
+        <div className="intro-error" role="alert">
+          <p>{status === "graphicsError" ? "Enable WebGL 2 to start the drive." : "The island couldn’t load. Check your connection and try again."}</p>
+          <button type="button" onClick={() => location.reload()}>Retry</button>
+        </div>
+      ) : !revealed && (
+        <canvas ref={burstCanvas} className="intro-burst" role="progressbar"
+          aria-label="Loading island" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} />
+      )}
       <header className="intro-topbar">
         <div className="intro-brand">
           <span className="intro-logo">PRN</span>
         </div>
         <div className="intro-status-pill">
-          <span className={`intro-ready-dot ${ready ? "is-ready" : ""}`} aria-hidden="true" />
-          <span>{ready ? "WORLD READY" : "LOADING STAGE"}</span>
+          <span className={`intro-ready-dot ${ready && revealed ? "is-ready" : ""}`} aria-hidden="true" />
+          <span>{ready && revealed ? "WORLD READY" : "LOADING STAGE"}</span>
         </div>
       </header>
 
-      <div className="intro-grid">
+      <div className="intro-grid" inert={!revealed}>
         <aside className="intro-col intro-col-left">
           <div className="intro-hero-stat">
-            <h1 className="intro-name-title">
-              PRINSON ROYAL
+            <h1 className="intro-name-title" aria-label="PRINSON ROYAL NAZARETH">
+              <span className="intro-word-clip">
+                <span className="intro-name-word">PRINSON</span>
+              </span>{" "}
+              <span className="intro-word-clip">
+                <span className="intro-name-word">ROYAL</span>
+              </span>
               <br />
-              NAZARETH
+              <span className="intro-word-clip">
+                <span className="intro-name-word">NAZARETH</span>
+              </span>
             </h1>
             <div className="intro-big-cap">DEVELOPER &amp; CREATIVE BUILDER</div>
           </div>
 
           <blockquote className="intro-quote-block">
-            <p>&ldquo;If I don&apos;t have to do it, I won&apos;t. If I have to do it, I&apos;ll make it quick.&rdquo;</p>
+            <p>
+              {QUOTE_WORDS.map((word, idx) => (
+                <span key={idx}>
+                  <span className="intro-word-clip">
+                    <span className="intro-quote-word">{word}</span>
+                  </span>
+                  {idx < QUOTE_WORDS.length - 1 ? " " : ""}
+                </span>
+              ))}
+            </p>
             <cite>&mdash; Houtarou Oreki</cite>
           </blockquote>
 
@@ -158,13 +360,13 @@ export function IntroScreen({ ready, phase, pendingPlay, onPlay }: IntroScreenPr
           <button
             type="button"
             className="intro-play-btn"
-            disabled={phase !== "idle" || pendingPlay}
+            disabled={phase !== "idle" || !revealed}
             onClick={onPlay}
-            aria-label="Play the PRN Game"
+            aria-label="Play the Game"
           >
             <span className="intro-play-badge" aria-hidden="true">▶</span>
             <span className="intro-play-text">
-              {pendingPlay ? "PREPARING WORLD..." : phase !== "idle" ? "DROPPING IN..." : "PLAY THE PRN GAME"}
+              {phase !== "idle" ? "DROPPING IN..." : "PLAY THE GAME"}
             </span>
           </button>
         </div>

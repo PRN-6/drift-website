@@ -1,3 +1,4 @@
+import { moveInstances, pushable } from "./coastalPush.ts";
 import * as THREE from "three";
 import type { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { ObstacleOBB } from "../types/arena.ts";
@@ -24,31 +25,8 @@ interface BenchDynamicBody {
   baseOffsetY: number;
 }
 
-interface LanternTopBody {
-  homeX: number;
-  homeZ: number;
-  homeYaw: number;
-  homeY: number;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  yaw: number;
-  yawRate: number;
-  tiltX: number;
-  tiltZ: number;
-  tiltVx: number;
-  tiltVz: number;
-  detached: boolean;
-  settled: boolean;
-  scale: number;
-  minYLocal: number;
-}
-
 export interface CoastalFurnitureController {
-  stepAndCollide: (dt: number, car: PlayerDriftPhysics) => number;
+  stepAndCollide: (dt: number, car: PlayerDriftPhysics) => { impact: number; moved: boolean };
   reset: () => void;
 }
 
@@ -198,7 +176,7 @@ export async function addCoastalFurniture(
       benches,
       (x, z) => groundHeight(x, z) - seatBox.min.y - 0.07
     );
-    createInstanced(
+    const baseMesh = createInstanced(
       scene,
       "Lantern plinths",
       brick,
@@ -211,12 +189,15 @@ export async function addCoastalFurniture(
     const glassMesh = createInstanced(scene, "Lantern glass", glass, amber, lanterns, lampY, lampScale);
     for (const geo of [bench, brick, frame, glass]) unused.delete(geo);
 
-    // Register solid brick plinths in static obstacles (truck collides firmly off stone pedestals)
+    // Slide the base, frame and glass together as one fixture.
     const plinthHx = Math.max(-brickBox.min.x, brickBox.max.x);
     const plinthHz = Math.max(-brickBox.min.z, brickBox.max.z);
-    for (const { x, z, yaw } of lanterns) {
-      obstacles.push({ x, z, heading: yaw, hx: plinthHx, hz: plinthHz });
-    }
+    lanterns.forEach(({ x, z, yaw }, i) => {
+      const parts = [baseMesh, frameMesh, glassMesh].map(mesh => moveInstances(mesh, i));
+      const height = lampY(x, z) + frame.boundingBox!.max.y * lampScale - groundHeight(x, z);
+      obstacles.push(pushable({ x, z, heading: yaw, hx: plinthHx, hz: plinthHz },
+        height, 160, (dx, dy, dz) => parts.forEach(move => move(dx, dy, dz))));
+    });
 
     // Build dynamic knockable bench bodies
     const benchHx = Math.max(-seatBox.min.x, seatBox.max.x);
@@ -241,33 +222,6 @@ export async function addCoastalFurniture(
       baseOffsetY: benchBaseOffset,
     }));
 
-    // Build toppling lantern heads sitting atop each stone plinth
-    const lanternHeads: LanternTopBody[] = lanterns.map(l => {
-      const hy = lampY(l.x, l.z);
-      return {
-        homeX: l.x,
-        homeZ: l.z,
-        homeYaw: l.yaw,
-        homeY: hy,
-        x: l.x,
-        y: hy,
-        z: l.z,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        yaw: l.yaw,
-        yawRate: 0,
-        tiltX: 0,
-        tiltZ: 0,
-        tiltVx: 0,
-        tiltVz: 0,
-        detached: false,
-        settled: false,
-        scale: lampScale,
-        minYLocal: frame.boundingBox!.min.y,
-      };
-    });
-
     const dummy = new THREE.Object3D();
     dummy.rotation.order = "YXZ";
     const carHx = 0.88;
@@ -276,8 +230,9 @@ export async function addCoastalFurniture(
     const controller: CoastalFurnitureController = {
       stepAndCollide(dt: number, car: PlayerDriftPhysics) {
         let maxImpact = 0;
+        let anyMoved = false;
 
-        // 1. Dynamic collisions between car and wooden benches (knock, slide & wobble across sand)
+        // Dynamic collisions between car and wooden benches (knock, slide & wobble across sand)
         const invCar = 1 / 1480;
         const invBench = 1 / 95;
         const invSum = invCar + invBench;
@@ -287,7 +242,7 @@ export async function addCoastalFurniture(
           const dx = car.pos.x - b.x;
           const dz = car.pos.z - b.z;
           const maxReach = carHz + carHx + b.hx + b.hz;
-          if (dx * dx + dz * dz <= maxReach * maxReach) {
+          if (dx * dx + dz * dz <= maxReach * maxReach && car.pos.y < groundHeight(b.x, b.z) + 1.1) {
             const sep = find2DSeparation(
               car.pos.x,
               car.pos.z,
@@ -312,7 +267,7 @@ export async function addCoastalFurniture(
               if (vn < 0) {
                 const impact = -vn;
                 maxImpact = Math.max(maxImpact, impact * 0.45);
-                const j = (-(1 + 0.45) * vn) / invSum;
+                const j = (-(1 + 0.12) * vn) / invSum;
                 car.vel.x += sep.nx * j * invCar;
                 car.vel.z += sep.nz * j * invCar;
                 b.vx -= sep.nx * j * invBench;
@@ -360,83 +315,12 @@ export async function addCoastalFurniture(
             dummy.updateMatrix();
             benchMesh.setMatrixAt(i, dummy.matrix);
             benchMesh.instanceMatrix.needsUpdate = true;
+            benchMesh.boundingSphere = null;
+            anyMoved = true;
           }
         }
 
-        // 2. Detach & topple wooden lanterns when the truck crashes into their stone plinths
-        for (let i = 0; i < lanternHeads.length; i++) {
-          const lh = lanternHeads[i];
-          if (!lh.detached) {
-            const dx = car.pos.x - lh.x;
-            const dz = car.pos.z - lh.z;
-            if (dx * dx + dz * dz < 20.0) {
-              const sep = find2DSeparation(
-                car.pos.x,
-                car.pos.z,
-                car.heading,
-                carHx,
-                carHz,
-                lh.x,
-                lh.z,
-                lh.yaw,
-                plinthHx + 0.04,
-                plinthHz + 0.04
-              );
-              const carSpd = car.vel.length();
-              if (sep && carSpd > 0.8) {
-                lh.detached = true;
-                lh.settled = false;
-                const pushMag = Math.min(11.0, carSpd * 0.72);
-                lh.vx = -sep.nx * pushMag + car.vel.x * 0.45;
-                lh.vz = -sep.nz * pushMag + car.vel.z * 0.45;
-                lh.vy = 2.6 + Math.min(3.5, carSpd * 0.22);
-                lh.yawRate = (Math.random() - 0.5) * 8.0;
-                lh.tiltVx = -sep.nz * 5.2;
-                lh.tiltVz = sep.nx * 5.2;
-                maxImpact = Math.max(maxImpact, carSpd * 0.35);
-              }
-            }
-          } else if (!lh.settled) {
-            lh.vy -= 16.5 * dt;
-            lh.x += lh.vx * dt;
-            lh.y += lh.vy * dt;
-            lh.z += lh.vz * dt;
-            lh.vx *= Math.exp(-1.6 * dt);
-            lh.vz *= Math.exp(-1.6 * dt);
-            lh.yaw += lh.yawRate * dt;
-            lh.yawRate *= Math.exp(-2.8 * dt);
-            lh.tiltX += lh.tiltVx * dt;
-            lh.tiltZ += lh.tiltVz * dt;
-            lh.tiltVx *= Math.exp(-2.5 * dt);
-            lh.tiltVz *= Math.exp(-2.5 * dt);
-
-            const restY = groundHeight(lh.x, lh.z) - lh.minYLocal * lh.scale * 0.55;
-            if (lh.y <= restY) {
-              lh.y = restY;
-              if (Math.abs(lh.vy) > 1.2) {
-                lh.vy = -lh.vy * 0.28;
-                lh.vx *= 0.6;
-                lh.vz *= 0.6;
-              } else {
-                lh.vy = 0;
-                lh.vx *= Math.exp(-8 * dt);
-                lh.vz *= Math.exp(-8 * dt);
-                if (Math.hypot(lh.vx, lh.vz) < 0.04) lh.settled = true;
-              }
-            }
-
-            dummy.position.set(lh.x, lh.y, lh.z);
-            dummy.rotation.set(lh.tiltX, lh.yaw, lh.tiltZ);
-            dummy.scale.setScalar(lh.scale);
-            dummy.updateMatrix();
-            frameMesh.setMatrixAt(i, dummy.matrix);
-            glassMesh.setMatrixAt(i, dummy.matrix);
-            frameMesh.instanceMatrix.needsUpdate = true;
-            glassMesh.instanceMatrix.needsUpdate = true;
-          }
-        }
-
-        return maxImpact;
+        return { impact: maxImpact, moved: anyMoved };
       },
       reset() {
         benchBodies.forEach((b, i) => {
@@ -451,24 +335,6 @@ export async function addCoastalFurniture(
           benchMesh.setMatrixAt(i, dummy.matrix);
         });
         benchMesh.instanceMatrix.needsUpdate = true;
-
-        lanternHeads.forEach((lh, i) => {
-          lh.x = lh.homeX;
-          lh.y = lh.homeY;
-          lh.z = lh.homeZ;
-          lh.yaw = lh.homeYaw;
-          lh.vx = lh.vy = lh.vz = lh.yawRate = lh.tiltX = lh.tiltZ = lh.tiltVx = lh.tiltVz = 0;
-          lh.detached = false;
-          lh.settled = false;
-          dummy.position.set(lh.x, lh.y, lh.z);
-          dummy.rotation.set(0, lh.yaw, 0);
-          dummy.scale.setScalar(lh.scale);
-          dummy.updateMatrix();
-          frameMesh.setMatrixAt(i, dummy.matrix);
-          glassMesh.setMatrixAt(i, dummy.matrix);
-        });
-        frameMesh.instanceMatrix.needsUpdate = true;
-        glassMesh.instanceMatrix.needsUpdate = true;
       },
     };
 

@@ -15,8 +15,8 @@ interface SplashDrop {
   colorHex: number;
 }
 
-const MUD_TONES = [0x241309, 0x341c0d, 0x452613, 0x56321a];
-const WATER_MUD_TONES = [0x4c3521, 0x624933, 0x7b654c, 0x3b2615];
+const MUD_TONES = [0x472915, 0x56341c, 0x674024, 0x764c2c];
+const WATER_MUD_TONES = [0x6d5034, 0x82664a, 0x997f62, 0x583c24];
 
 /**
  * Single-draw-call ballistic 3D mud & muddy-water splash particle system.
@@ -42,7 +42,7 @@ export class MudSplashSystem {
     maxParticles = 420
   ) {
     this.maxCount = maxParticles;
-    const geo = new THREE.IcosahedronGeometry(0.062, 0);
+    const geo = new THREE.IcosahedronGeometry(0.044, 0);
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     this.mesh = new THREE.InstancedMesh(geo, mat, maxParticles);
     this.mesh.name = "MudSplashParticles";
@@ -124,8 +124,8 @@ export class MudSplashSystem {
       return;
     }
 
-    const rate = 64 + intensity * 165;
-    this.wheelAccum = Math.min(36, this.wheelAccum + rate * dt);
+    const rate = 56 + intensity * 145;
+    this.wheelAccum = Math.min(32, this.wheelAccum + rate * dt);
     const fwdX = Math.sin(heading);
     const fwdZ = Math.cos(heading);
     const leftX = Math.cos(heading);
@@ -140,23 +140,23 @@ export class MudSplashSystem {
         const isRear = corner === "RL" || corner === "RR";
         const sideSign = corner === "FL" || corner === "RL" ? 1 : -1;
 
-        this._tmpPos.set(0, -w.radius * 0.25, isRear ? -0.22 : -0.1);
+        this._tmpPos.set(0, -w.radius * 0.22, isRear ? -0.22 : -0.1);
         w.steerPivot.localToWorld(this._tmpPos);
         const gy = this.groundHeight(this._tmpPos.x, this._tmpPos.z);
 
-        const throwSpeed = (2.3 + moveSpeed * 0.28) * (isRear ? 1.25 : 0.94);
-        const sideFling = sideSign * (0.95 + Math.random() * 2.25 + intensity * 1.45);
-        const upFling = (2.4 + intensity * 4.5 + moveSpeed * 0.14) * (0.66 + Math.random() * 0.68);
+        const throwSpeed = (2.1 + moveSpeed * 0.24) * (isRear ? 1.25 : 0.9);
+        const sideFling = sideSign * (0.75 + Math.random() * 1.45 + intensity * 0.9);
+        const upFling = (1.35 + intensity * 2.15 + moveSpeed * 0.08) * (0.68 + Math.random() * 0.62);
 
         this.spawn(
-          this._tmpPos.x + (Math.random() - 0.5) * 0.22,
-          Math.max(gy + 0.1, this._tmpPos.y + 0.05),
-          this._tmpPos.z + (Math.random() - 0.5) * 0.22,
-          carVx * 0.24 - fwdX * throwSpeed + leftX * sideFling + (Math.random() - 0.5) * 1.35,
+          this._tmpPos.x + (Math.random() - 0.5) * 0.18,
+          Math.max(gy + 0.08, this._tmpPos.y + 0.04),
+          this._tmpPos.z + (Math.random() - 0.5) * 0.18,
+          carVx * 0.24 - fwdX * throwSpeed + leftX * sideFling + (Math.random() - 0.5) * 1.0,
           upFling,
-          carVz * 0.24 - fwdZ * throwSpeed + leftZ * sideFling + (Math.random() - 0.5) * 1.35,
-          0.42 + Math.random() * 0.55 + intensity * 0.45,
-          0.42 + Math.random() * 0.30,
+          carVz * 0.24 - fwdZ * throwSpeed + leftZ * sideFling + (Math.random() - 0.5) * 1.0,
+          0.45 + Math.random() * 0.5 + intensity * 0.4,
+          0.26 + Math.random() * 0.18,
           wetMix
         );
       }
@@ -172,20 +172,20 @@ export class MudSplashSystem {
     strength: number,
     wetMix = 0.75
   ): void {
-    const count = Math.min(48, Math.max(12, Math.round(strength * 38)));
+    const count = Math.min(44, Math.max(12, Math.round(strength * 34)));
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.42;
-      const radial = (2.4 + strength * 4.6) * (0.52 + Math.random() * 0.8);
-      const vy = (3.4 + strength * 5.2) * (0.62 + Math.random() * 0.72);
+      const radial = (2.1 + strength * 3.8) * (0.55 + Math.random() * 0.75);
+      const vy = (2.2 + strength * 3.1) * (0.65 + Math.random() * 0.65);
       this.spawn(
-        x + Math.cos(ang) * (0.42 + Math.random() * 0.72),
-        y + 0.16 + Math.random() * 0.14,
-        z + Math.sin(ang) * (0.42 + Math.random() * 0.72),
-        carVx * 0.22 + Math.cos(ang) * radial,
+        x + Math.cos(ang) * (0.42 + Math.random() * 0.65),
+        y + 0.14 + Math.random() * 0.12,
+        z + Math.sin(ang) * (0.42 + Math.random() * 0.65),
+        carVx * 0.2 + Math.cos(ang) * radial,
         vy,
-        carVz * 0.22 + Math.sin(ang) * radial,
-        0.48 + Math.random() * 0.52 + strength * 0.46,
-        0.46 + Math.random() * 0.32,
+        carVz * 0.2 + Math.sin(ang) * radial,
+        0.5 + Math.random() * 0.5 + strength * 0.42,
+        0.3 + Math.random() * 0.2,
         wetMix
       );
     }

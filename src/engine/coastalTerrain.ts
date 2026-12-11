@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { makeDeterministicRng } from "./folioCanopy.ts";
 
 import { nearCoastalProp } from "./coastalPropSites.ts";
-import { rallyAt, rallyFeatureAt, rallyPits } from "./coastalRally.ts";
+import { rallyAt, rallyFeatureAt } from "./coastalRally.ts";
 
 import { bankDistance, coast, COASTAL_MUD_BOGS, groundHeight, meadow, mudBogAt, trailDistance } from "./coastalLayout.ts";
 
@@ -167,24 +167,14 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
 }
 
 function addMudPuddlePools(scene: THREE.Scene, time: { value: number }) {
-  const poolSpecs = [
-    ...COASTAL_MUD_BOGS.map((b) => ({
-      x: b.x,
-      z: b.z,
-      y: b.waterY + 0.005,
-      rx: b.halfLen,
-      rz: b.halfWidth,
-      angle: b.angle,
-    })),
-    ...rallyPits.map((pit) => ({
-      x: pit.x,
-      z: pit.z,
-      y: groundHeight(pit.x, pit.z) + pit.depth * 0.36,
-      rx: pit.radius,
-      rz: pit.radius,
-      angle: 0,
-    })),
-  ];
+  const poolSpecs = COASTAL_MUD_BOGS.map((b) => ({
+    x: b.x,
+    z: b.z,
+    y: b.waterY + 0.005,
+    rx: b.halfLen,
+    rz: b.halfWidth,
+    angle: b.angle,
+  }));
   for (const bog of poolSpecs) {
     const span = (Math.max(bog.rx, bog.rz) + 1.8) * 2;
     const geo = new THREE.PlaneGeometry(span, span, 1, 1);

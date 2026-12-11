@@ -11,6 +11,7 @@
     "export-scene": "\"D:\\All-applications\\Blender Foundation\\Blender 5.3\\blender.exe\" --background mountain_drift_part1.blend --python blender_scene/export_web.py"
   },
   "dependencies": {
+    "gsap": "^3.15.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",

@@ -388,6 +388,7 @@ export function createCoastalAreaProps(scene: THREE.Scene): CoastalAreaPropsCont
 
       for (let i = 0; i < bodies.length; i++) {
         const b = bodies[i];
+        if (car.pos.y > b.y + b.halfHeight + 0.08 || car.pos.y + 1.8 < b.y - b.halfHeight) continue;
         const dx = car.pos.x - b.x;
         const dz = car.pos.z - b.z;
         const reach = carHz + b.radius + 0.6;
@@ -413,12 +414,12 @@ export function createCoastalAreaProps(scene: THREE.Scene): CoastalAreaPropsCont
             if (vn < 0) {
               const impact = -vn;
               maxImpact = Math.max(maxImpact, impact * (b.mass / 160));
-              const j = (-(1 + 0.52) * vn) / invSum;
+              const j = (-(1 + 0.12) * vn) / invSum;
               car.vel.x += sep.nx * j * invCar;
               car.vel.z += sep.nz * j * invCar;
               b.vx -= sep.nx * j * invProp;
               b.vz -= sep.nz * j * invProp;
-              b.vy = Math.max(b.vy, Math.min(4.2, impact * 0.28));
+              b.vy = Math.max(b.vy, Math.min(1.6, impact * 0.09));
 
               const cross = (b.x - car.pos.x) * sep.nz - (b.z - car.pos.z) * sep.nx;
               b.yawRate += THREE.MathUtils.clamp(-cross * impact * 0.45, -12, 12);
@@ -509,7 +510,7 @@ export function createCoastalAreaProps(scene: THREE.Scene): CoastalAreaPropsCont
         const needsUpdate = !resting || b.y > supportFloor + 0.015;
         if (!needsUpdate) continue;
 
-        const linDamp = Math.exp((b.y > supportFloor + 0.02 ? -0.45 : -3.9) * dt);
+        const linDamp = Math.exp((b.y > supportFloor + 0.02 ? -1.6 : -4.8) * dt);
         b.x += b.vx * dt;
         b.z += b.vz * dt;
         b.vx *= linDamp;

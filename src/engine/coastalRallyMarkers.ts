@@ -1,7 +1,9 @@
+import { pushable, moveInstances } from "./coastalPush.ts";
+import type { ObstacleOBB } from "../types/arena.ts";
 import * as THREE from "three";
 import { bankDistance, groundHeight, trailDistance } from "./coastalLayout.ts";
 import { nearCoastalProp } from "./coastalPropSites.ts";
-import { rallyBumps, rallyHalfWidth, rallyLine, rallyPits, rallyRamps } from "./coastalRally.ts";
+import { rallyHalfWidth, rallyLine, rallyRamps } from "./coastalRally.ts";
 
 const red = 0xf44224, white = 0xfff5d9, black = 0x252335, yellow = 0xffb619;
 const up = new THREE.Vector3(0, 1, 0);
@@ -13,8 +15,13 @@ function verge(i: number, side: number) {
   return point;
 }
 
-export function addRallyMarkers(scene: THREE.Scene) {
+export function addRallyMarkers(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
   const parts: { matrix: THREE.Matrix4; color: number }[] = [];
+  // Retain the instanced draw call, but give each sign, stake and tape span its own hit box.
+  const fixtures: { start: number; box: ObstacleOBB; height: number }[] = [];
+  function fixture(p: THREE.Vector3, hx: number, hz: number, height: number, heading = 0) {
+    fixtures.push({ start: parts.length, box: { x: p.x, z: p.z, heading, hx, hz }, height });
+  }
   const piece = new THREE.Object3D();
   function box(p: THREE.Vector3, w: number, h: number, d: number, color: number, yaw = 0, tilt = 0) {
     piece.position.copy(p);
@@ -24,6 +31,7 @@ export function addRallyMarkers(scene: THREE.Scene) {
     parts.push({ matrix: piece.matrix.clone(), color });
   }
   function post(p: THREE.Vector3, h: number, color: number) {
+    fixture(p, h > 3 ? 0.24 : 0.085, 0.1, h);
     const at = (y: number) => p.clone().addScaledVector(up, y);
     box(at(h / 2 - 0.09), 0.115, h + 0.18, 0.115, white);
     for (const y of [h - 0.11, h - 0.46]) box(at(y), 0.128, 0.21, 0.128, color);
@@ -67,6 +75,7 @@ export function addRallyMarkers(scene: THREE.Scene) {
     const yaw = viewYaw + facing + THREE.MathUtils.clamp(Math.atan(Math.tan(angle)), -0.72, 0.72);
     const sign = (x: number, y: number, z = 0) =>
       new THREE.Vector3(x, y, z).applyAxisAngle(up, yaw).add(p);
+    fixture(p, 1.25, 0.1, 2.04, yaw);
     for (const x of [-0.8, 0.8]) box(sign(x, 0.77), 0.11, 1.85, 0.11, black, yaw);
     box(sign(0, 1.5), 2.5, 1.08, 0.12, black, yaw);
     for (const x of [-0.65, 0.3]) for (const row of [-1, 1]) {
@@ -82,6 +91,7 @@ export function addRallyMarkers(scene: THREE.Scene) {
         const delta = v.clone().sub(prev);
         const angle = -Math.atan2(delta.z, delta.x);
         const tilt = Math.asin(delta.y / delta.length());
+        fixture(prev.clone().lerp(v, 0.5), Math.hypot(delta.x, delta.z) / 2, 0.035, 0.78, angle);
         for (let k = 0; k < 8; k++) {
           box(prev.clone().lerp(v, (k + 0.5) / 8), delta.length() / 8 + 0.005, 0.14, 0.034, k % 2 ? white : red, angle, tilt);
         }
@@ -89,7 +99,7 @@ export function addRallyMarkers(scene: THREE.Scene) {
       prev = v;
     }
   }
-  // Add striped kerb guides & yellow jump chevrons along each muddy ramp + whoop bump entry stakes.
+  // Add striped kerb guides & yellow jump chevrons along each muddy ramp.
   for (const r of rallyRamps) {
     const yaw = Math.atan2(-r.tz, r.tx);
     const rx = -r.tz, rz = r.tx;
@@ -107,8 +117,10 @@ export function addRallyMarkers(scene: THREE.Scene) {
         const y1 = groundHeight(px1, pz1);
         const len = Math.hypot(a1 - a0, y1 - y0);
         const tilt = Math.atan2(y1 - y0, a1 - a0);
+        const center = new THREE.Vector3((px0 + px1) * 0.5, (y0 + y1) * 0.5 + 0.04, (pz0 + pz1) * 0.5);
+        fixture(center, (a1 - a0) / 2, 0.13, 0.18, yaw);
         box(
-          new THREE.Vector3((px0 + px1) * 0.5, (y0 + y1) * 0.5 + 0.04, (pz0 + pz1) * 0.5),
+          center,
           len + 0.04,
           0.14,
           0.26,
@@ -125,39 +137,6 @@ export function addRallyMarkers(scene: THREE.Scene) {
       box(sp.clone().add(new THREE.Vector3(0, 1.15, 0)), 0.15, 0.38, 0.52, black, yaw);
       box(sp.clone().add(new THREE.Vector3(0, 1.18, 0)), 0.17, 0.22, 0.22, yellow, yaw, Math.PI / 4);
     }
-    // Checkered takeoff lip threshold plank embedded across the muddy crest
-    const plankCount = 8;
-    const spanW = (r.halfWidth - 0.18) * 2;
-    for (let k = 0; k < plankCount; k++) {
-      const lat = ((k + 0.5) / plankCount - 0.5) * spanW;
-      const lx = r.x + r.tx * (r.crestLen * 0.45) + rx * lat;
-      const lz = r.z + r.tz * (r.crestLen * 0.45) + rz * lat;
-      box(
-        new THREE.Vector3(lx, groundHeight(lx, lz) + 0.015, lz),
-        0.24,
-        0.07,
-        spanW / plankCount + 0.02,
-        k % 2 ? white : red,
-        yaw
-      );
-    }
-  }
-  for (let i = 0; i < rallyPits.length; i += 2) {
-    const pit = rallyPits[i];
-    const px = pit.x + (pit.radius + 1.05);
-    const pz = pit.z;
-    if (!nearCoastalProp(px, pz, 0.35) && trailDistance(px, pz) < 2.2) {
-      post(new THREE.Vector3(px, groundHeight(px, pz), pz), 0.92, yellow);
-    }
-  }
-  for (const b of rallyBumps) {
-    const rx = -b.tz, rz = b.tx;
-    const entryAlong = -b.count * b.wavelength * 0.5;
-    for (const side of [-1, 1]) {
-      const sx = b.x + b.tx * entryAlong + rx * side * (b.halfWidth + 0.72);
-      const sz = b.z + b.tz * entryAlong + rz * side * (b.halfWidth + 0.72);
-      post(new THREE.Vector3(sx, groundHeight(sx, sz), sz), 1.08, yellow);
-    }
   }
 
   const markers = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial(), parts.length);
@@ -168,4 +147,8 @@ export function addRallyMarkers(scene: THREE.Scene) {
   });
   markers.castShadow = markers.receiveShadow = true;
   scene.add(markers);
+  fixtures.forEach(({ start, box, height }, i) => {
+    const end = fixtures[i + 1]?.start ?? parts.length;
+    obstacles.push(pushable(box, height, height < 1 ? 8 : 25, moveInstances(markers, start, end - start)));
+  });
 }

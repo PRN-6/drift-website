@@ -1239,7 +1239,7 @@ interface SatSeparation {
   bLeftZ: number;
 }
 
-function findSatSeparation(
+export function findSatSeparation(
   ax: number,
   az: number,
   aHeading: number,

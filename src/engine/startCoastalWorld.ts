@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { MapControls } from "three/examples/jsm/controls/MapControls.js";
 import { addCoastalTerrain } from "./coastalTerrain.ts";
+import { createCoastalCollisions } from "./coastalPush.ts";
 import { addRallyMarkers } from "./coastalRallyMarkers.ts";
 import { addCoastalDetails, addCoastalGroves } from "./coastalGroves.ts";
 import { createCoastalNameLetters } from "./coastalNameLetters.ts";
@@ -10,6 +11,7 @@ import { createCoastalAreaProps } from "./coastalAreaProps.ts";
 import { createCoastalDriver } from "./coastalDriver.ts";
 import { createPortfolioAreas } from "./coastalAreas.ts";
 import { groundHeight, mapStand, portfolioSites, type PortfolioId } from "./coastalLayout.ts";
+import { rallyFeatureAt } from "./coastalRally.ts";
 import type { Destination } from "./coastalMap.ts";
 import type { InputState } from "../types/arena.ts";
 
@@ -25,7 +27,7 @@ export function startCoastalWorld(
   onLocation: (location: PortfolioId | "map" | null) => void,
   onOpen: (location: PortfolioId | "map") => void,
   areaPrompt?: { current: HTMLButtonElement | null },
-  options?: { waitForIntro?: boolean }
+  options?: { waitForIntro?: boolean; onProgress?: (done: number, total: number) => void }
 ) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
@@ -60,15 +62,24 @@ export function startCoastalWorld(
   sun.shadow.bias = -0.00015;
   scene.add(sun, sun.target);
   const time = { value: 0 };
+  const manager = new THREE.LoadingManager();
+  const assets = new Promise<void>((resolve, reject) => {
+    manager.onProgress = (_, done, total) => options?.onProgress?.(done, total);
+    manager.onLoad = () => {
+      manager.onProgress = manager.onError = () => {};
+      resolve();
+    };
+    manager.onError = url => reject(new Error("Could not load " + url));
+  });
   const terrainField = addCoastalTerrain(scene, time);
-  addRallyMarkers(scene);
-  const groves = addCoastalGroves(scene, time);
+  const groves = addCoastalGroves(scene, time, manager);
+  addRallyMarkers(scene, groves.obstacles);
   addCoastalDetails(scene, groves.obstacles);
   const nameLetters = createCoastalNameLetters(scene);
-  const socialsPlaza = createCoastalSocialsPlaza(scene, groves.obstacles);
+  const socialsPlaza = createCoastalSocialsPlaza(scene, groves.obstacles, manager);
   const heroGarden = createCoastalHeroGarden(scene, groves.obstacles, time);
   const areaProps = createCoastalAreaProps(scene);
-  const areas = createPortfolioAreas(scene, groves.obstacles);
+  const areas = createPortfolioAreas(scene, groves.obstacles, manager);
   const workshop = areas.workshop;
   const closeUp = new THREE.PerspectiveCamera(26, 1, 0.1, 180);
   const focus = new THREE.Vector3();
@@ -115,33 +126,36 @@ export function startCoastalWorld(
   let dynamicMoved = false;
   let dynamicWasActive = false;
   let lastDynamicShadowMs = 0;
-  const driver = createCoastalDriver(scene, groves.obstacles, renderer, {
+  const collisions = createCoastalCollisions(groves.obstacles);
+  const driver = createCoastalDriver(scene, renderer, {
     stepDynamic(dt, car) {
-      const propImpact = groves.stepDynamic(dt, car);
+      const benchStep = groves.stepDynamic(dt, car);
       const letterStep = nameLetters.step(dt, car);
       const areaStep = areaProps.step(dt, car);
-      if (propImpact > 0.05 || letterStep.dirtyShadows || areaStep.dirtyShadows) dynamicMoved = true;
-      return Math.max(propImpact, letterStep.impact, areaStep.impact);
+      const contact = collisions.step(dt, car);
+      if (contact.moved || benchStep.moved || letterStep.dirtyShadows || areaStep.dirtyShadows) dynamicMoved = true;
+      return Math.max(contact.impact, benchStep.impact, letterStep.impact, areaStep.impact);
     },
     resetDynamic() {
       groves.resetDynamic();
       nameLetters.reset();
       areaProps.reset();
+      collisions.reset();
       dynamicMoved = false;
       dynamicWasActive = false;
       renderer.shadowMap.needsUpdate = true;
     },
-  });
+  }, manager);
   let camShake = 0;
+  let camGroundY = groundHeight(driver.position.x, driver.position.z);
   const target = new THREE.Vector3();
   function follow(blend: number) {
     target.copy(driver.position);
-    // Keep camera locked near island ground during sky-drop so the truck drops in from the top of the screen
-    if (entering || driver.isSkyDropping()) {
-      target.y = groundHeight(target.x, target.z) + 0.48;
-    } else {
-      target.y += 0.48;
-    }
+    // Track smooth base island elevation instead of transient ramps, bumps, pits, or jump air
+    // so vertical jumps, pothole drops, and bump bounces remain clearly visible on screen.
+    const baseTerrainY = groundHeight(target.x, target.z) - rallyFeatureAt(target.x, target.z).height;
+    camGroundY += (baseTerrainY - camGroundY) * blend;
+    target.y = camGroundY + 0.48;
     // Frame the building and its approach together when parked in the forecourt.
     for (const site of portfolioSites) {
       const distance = Math.hypot(site.x - target.x, site.z - target.z);
@@ -163,6 +177,7 @@ export function startCoastalWorld(
   }
   function reset() {
     driver.reset();
+    camGroundY = groundHeight(driver.position.x, driver.position.z);
     camera.zoom = 1;
     camera.updateProjectionMatrix();
     follow(1);
@@ -224,7 +239,7 @@ export function startCoastalWorld(
     else if (!paused && !transition) canvas.style.cursor = areas.pick(pointerRay(event)) ? "pointer" : "";
   }
   function pickArea(event: MouseEvent) {
-    if (paused) return;
+    if (paused || waitingIntro) return;
     const ray = pointerRay(event);
     if (inspecting || transition > 0) {
       if (inspecting && transition === 1) workshop.pick(ray)?.();
@@ -241,8 +256,12 @@ export function startCoastalWorld(
   window.addEventListener("keyup", keyboard);
   window.addEventListener("blur", clearInput);
   document.addEventListener("visibilitychange", visibility);
-  void areas.ready.catch(error => console.error("Could not load portfolio locations", error));
-  void Promise.allSettled([groves.ready, socialsPlaza.ready, areas.ready]).then(() => { if (!disposed) renderer.shadowMap.needsUpdate = true; });
+  const ready = Promise.all([assets, driver.ready, groves.ready, socialsPlaza.ready, areas.ready]).then(() => {
+    if (disposed) return;
+    renderer.shadowMap.needsUpdate = true;
+    // Compile the island materials and populate the shadow cache before the reveal.
+    if (waitingIntro) renderer.render(scene, camera);
+  });
 
   function resize() {
     const width = Math.max(canvas.clientWidth, 1), height = Math.max(canvas.clientHeight, 1);
@@ -265,7 +284,7 @@ export function startCoastalWorld(
   renderer.setAnimationLoop((ms: number) => {
     const dt = lastFrame ? Math.min(0.075, (ms - lastFrame) / 1000) : 0;
     lastFrame = ms;
-    if (paused) return;
+    if (paused || waitingIntro) return;
     if (!motion.matches) time.value = ms * 0.001;
     if (entering) {
       entryProgress = Math.min(1, entryProgress + dt / 1.0);
@@ -293,6 +312,7 @@ export function startCoastalWorld(
     }
     const lockDrive = waitingIntro || (entering && entryProgress < 0.72);
     const { respawned, impact } = driver.update(dt, lockDrive ? idleInput : input);
+    if (impact > 0) dynamicMoved = true;
     if (impact > 1.2) {
       camShake = Math.max(camShake, Math.min(0.45, impact * 0.036));
     }
@@ -339,7 +359,7 @@ export function startCoastalWorld(
   });
 
   return {
-    ready: driver.ready, reset,
+    ready, reset,
     enterWorld() {
       waitingIntro = false;
       entering = true;

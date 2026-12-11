@@ -87,8 +87,8 @@ export function buildServicePark(stop: RallyStop) {
   tyres(-3.65, -0.36, 2, 0.1);
   tyres(4.05, -1, 3, 0.1);
   serviceCar(stop);
-  collider(0, -3.53, 11.1, 6.72);
-  collider(0, -0.16, 5.6, 0.52);
+  collider(0, -4.61, 11.1, 4.56);
+  collider(0, -1.35, 5.66, 2.88);
 }
 
 export function buildRadioTrailer(stop: RallyStop) {

@@ -80,24 +80,6 @@ export interface RallyRamp {
   height: number;
 }
 
-export interface RallyPitHole {
-  x: number;
-  z: number;
-  radius: number;
-  depth: number;
-}
-
-export interface RallyBumpSection {
-  x: number;
-  z: number;
-  tx: number;
-  tz: number;
-  count: number;
-  wavelength: number;
-  halfWidth: number;
-  amp: number;
-}
-
 function stationFrame(index: number, lateralOffset = 0) {
   const n = rallyLine.length;
   const p = rallyLine[((index % n) + n) % n];
@@ -120,32 +102,7 @@ function stationFrame(index: number, lateralOffset = 0) {
 }
 
 export const rallyRamps: RallyRamp[] = [
-  { ...stationFrame(16), entryLen: 4.5, crestLen: 0.36, dropLen: 0.85, halfWidth: 2.35, height: 1.48 },
-  { ...stationFrame(228), entryLen: 5.0, crestLen: 0.4, dropLen: 0.9, halfWidth: 2.45, height: 1.66 },
-  { ...stationFrame(276), entryLen: 4.8, crestLen: 0.38, dropLen: 0.88, halfWidth: 2.4, height: 1.58 },
-  { ...stationFrame(382), entryLen: 5.0, crestLen: 0.4, dropLen: 0.9, halfWidth: 2.45, height: 1.66 },
-  { ...stationFrame(486), entryLen: 4.8, crestLen: 0.38, dropLen: 0.88, halfWidth: 2.35, height: 1.56 },
-];
-
-export const rallyPits: RallyPitHole[] = [
-  { ...stationFrame(52, -1.08), radius: 2.05, depth: 0.56 },
-  { ...stationFrame(57, 1.05), radius: 2.15, depth: 0.62 },
-  { ...stationFrame(178, -1.02), radius: 2.15, depth: 0.62 },
-  { ...stationFrame(184, 1.04), radius: 2.2, depth: 0.60 },
-  { ...stationFrame(299, -1.05), radius: 2.15, depth: 0.60 },
-  { ...stationFrame(305, 1.02), radius: 2.1, depth: 0.58 },
-  { ...stationFrame(353, 1.05), radius: 2.2, depth: 0.64 },
-  { ...stationFrame(358, -1.02), radius: 2.05, depth: 0.56 },
-  { ...stationFrame(554, 1.05), radius: 2.15, depth: 0.62 },
-  { ...stationFrame(561, -1.02), radius: 2.05, depth: 0.56 },
-];
-
-export const rallyBumps: RallyBumpSection[] = [
-  { ...stationFrame(83), count: 4, wavelength: 3.4, halfWidth: 2.45, amp: 0.36 },
-  { ...stationFrame(208), count: 5, wavelength: 3.6, halfWidth: 2.55, amp: 0.38 },
-  { ...stationFrame(318), count: 5, wavelength: 3.6, halfWidth: 2.55, amp: 0.40 },
-  { ...stationFrame(432), count: 5, wavelength: 3.5, halfWidth: 2.5, amp: 0.38 },
-  { ...stationFrame(520), count: 4, wavelength: 3.5, halfWidth: 2.5, amp: 0.36 },
+  { ...stationFrame(524), entryLen: 5.0, crestLen: 0.4, dropLen: 0.9, halfWidth: 2.45, height: 1.66 },
 ];
 
 export interface RallyFeatureSample {
@@ -238,49 +195,6 @@ export function rallyFeatureAt(x: number, z: number): RallyFeatureSample {
     const mudFadeOut = 1 - smooth(along, endX + 0.3, endX + 2.6);
     const rampMud = shoulder * mudFadeIn * mudFadeOut;
     if (rampMud > mud) mud = rampMud;
-  }
-
-  for (let i = 0; i < rallyPits.length; i++) {
-    const p = rallyPits[i];
-    const dx = x - p.x;
-    const dz = z - p.z;
-    const maxR = p.radius * 1.25;
-    if (dx * dx + dz * dz > maxR * maxR) continue;
-    const wobble = 0.08 * Math.sin(x * 1.4 + z * 1.1) + 0.05 * Math.cos(z * 2.1 - x * 1.2);
-    const normR = Math.hypot(dx, dz) / p.radius + wobble;
-    if (normR >= 1.18) continue;
-
-    const bowl = -p.depth * (1 - smooth(normR, 0.22, 0.86));
-    const rim = 0.12 * (1 - smooth(Math.abs(normR - 0.90), 0, 0.22));
-    height += bowl + rim;
-
-    const craterMud = 1 - smooth(normR, 0.72, 1.22);
-    if (craterMud > mud) mud = craterMud;
-    const centerWet = 1 - smooth(normR, 0.35, 0.82);
-    if (centerWet > puddle) puddle = centerWet;
-  }
-
-  for (let i = 0; i < rallyBumps.length; i++) {
-    const b = rallyBumps[i];
-    const dx = x - b.x;
-    const dz = z - b.z;
-    const halfLen = b.count * b.wavelength * 0.5;
-    const reach = halfLen + 2.5;
-    if (dx * dx + dz * dz > reach * reach) continue;
-    const along = dx * b.tx + dz * b.tz;
-    if (Math.abs(along) > halfLen + 1.1) continue;
-    const across = Math.abs(-dx * b.tz + dz * b.tx);
-    if (across > b.halfWidth + 0.6) continue;
-
-    const env =
-      (1 - smooth(Math.abs(along), halfLen - 1.5, halfLen + 1.0)) *
-      (1 - smooth(across, b.halfWidth - 0.55, b.halfWidth + 0.55));
-    const wave = Math.sin((along / b.wavelength) * Math.PI * 2 + Math.PI * 0.5);
-    height += b.amp * (wave > 0 ? wave : wave * 0.35) * env;
-    if (wave < -0.15) {
-      const troughMud = env * (-wave - 0.15) * 0.65;
-      if (troughMud > mud) mud = troughMud;
-    }
   }
 
   return { height, mud, puddle };

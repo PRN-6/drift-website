@@ -1,3 +1,4 @@
+import { pushable, moveInstances } from "./coastalPush.ts";
 import * as THREE from "three";
 import type { ObstacleOBB } from "../types/arena.ts";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -52,12 +53,12 @@ export const mapTrees = Object.values(groves).flatMap(({ trees, colors }) =>
   trees.map(([x, z, scale]) => ({ x, z, scale, color: colors[1] }))
 );
 
-export function addCoastalGroves(scene: THREE.Scene, time: { value: number }) {
+export function addCoastalGroves(scene: THREE.Scene, time: { value: number }, manager?: THREE.LoadingManager) {
   let disposed = false;
   const rng = makeDeterministicRng(729);
-  const draco = new DRACOLoader().setDecoderPath("/folio-env/draco/");
-  const loader = new GLTFLoader().setDRACOLoader(draco);
-  const textures = new THREE.TextureLoader();
+  const draco = new DRACOLoader(manager).setDecoderPath("/folio-env/draco/");
+  const loader = new GLTFLoader(manager).setDRACOLoader(draco);
+  const textures = new THREE.TextureLoader(manager);
   const sdf = textures.load("/folio-env/foliage/foliageSDF.png");
   const palette = textures.load("/folio-env/palette.png");
   palette.flipY = false;
@@ -67,7 +68,8 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }) {
   const puff = buildFoliageSpherePuffGeometry();
   const transform = new THREE.Object3D();
 
-  function addCrowns(matrices: THREE.Matrix4[], colors: [string, string]) {
+  const obstacles: ObstacleOBB[] = [];
+  function addCrowns(matrices: THREE.Matrix4[], colors: [string, string], interactive = false) {
     const { mat, depthMat } = createFoliageCanopyMaterial(sdf, ...colors, time);
     const sectors = new Map<string, THREE.Matrix4[]>();
     for (const matrix of matrices) {
@@ -78,7 +80,14 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }) {
     }
     for (const sector of sectors.values()) {
       const mesh = new THREE.InstancedMesh(puff, mat, sector.length);
-      sector.forEach((m, i) => mesh.setMatrixAt(i, m));
+      sector.forEach((m, i) => {
+        mesh.setMatrixAt(i, m);
+        if (interactive) {
+          const radius = Math.hypot(m.elements[8], m.elements[10]) * 0.6;
+          obstacles.push(pushable({ x: m.elements[12], z: m.elements[14], heading: 0, hx: radius, hz: radius },
+            radius * 2, 3, moveInstances(mesh, i)));
+        }
+      });
       mesh.castShadow = true;
       mesh.customDepthMaterial = depthMat;
       scene.add(mesh);
@@ -103,11 +112,8 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }) {
       Math.hypot(x - HERO_GARDEN.x, z - HERO_GARDEN.z) > 4.2
     ) shrubs.push(transform.matrix.clone());
   }
-  addCrowns(shrubs, ["#85743a", "#c2b54e"]);
+  addCrowns(shrubs, ["#85743a", "#c2b54e"], true);
 
-  const obstacles: ObstacleOBB[] = Object.values(groves).flatMap(({ trees }) =>
-    trees.map(([x, z, scale]) => ({ x, z, heading: 0, hx: 0.36 * scale, hz: 0.36 * scale }))
-  );
   let furnitureCtrl: CoastalFurnitureController | null = null;
   const furniture = addCoastalFurniture(scene, loader, bark, obstacles, () => disposed, ctrl => {
     furnitureCtrl = ctrl;
@@ -127,6 +133,7 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }) {
     }
     if (!trunk) return;
     const trunks = new THREE.InstancedMesh(trunk, bark, trees.length);
+    trunks.name = `${species}Trees`;
     const matrices: THREE.Matrix4[] = [];
     trees.forEach(([x,z,s], i) => {
       transform.position.set(x, groundHeight(x,z), z);
@@ -134,6 +141,7 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }) {
       transform.scale.setScalar(s);
       transform.updateMatrix();
       trunks.setMatrixAt(i, transform.matrix);
+      obstacles.push({ x, z, heading: 0, hx: 0.36 * s, hz: 0.36 * s });
       for (const anchor of anchors) {
         const matrix = transform.matrix.clone().multiply(anchor);
         matrix.scale(new THREE.Vector3(1.36, 1.28, 1.36));
@@ -147,12 +155,12 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }) {
   const ready = Promise.allSettled([furniture, ...treesReady]).then(results => {
     draco.dispose();
     const failure = results.find(result => result.status === "rejected");
-    if (!disposed && failure) console.warn("Coastal scenery could not fully load", failure.reason);
+    if (!disposed && failure) throw failure.reason;
   });
   return {
     ready,
     obstacles,
-    stepDynamic: (dt: number, car: PlayerDriftPhysics) => furnitureCtrl?.stepAndCollide(dt, car) ?? 0,
+    stepDynamic: (dt: number, car: PlayerDriftPhysics) => furnitureCtrl?.stepAndCollide(dt, car) ?? { impact: 0, moved: false },
     resetDynamic: () => furnitureCtrl?.reset(),
     dispose() { disposed = true; palette.dispose(); sdf.dispose(); bark.dispose(); },
   };
@@ -212,13 +220,15 @@ export function addCoastalDetails(scene: THREE.Scene, obstacles?: ObstacleOBB[])
     }
   }
 
-  function addInstances(geo: THREE.BufferGeometry, matrices: THREE.Matrix4[], colors: THREE.Color[], castsShadow: boolean) {
+  function addInstances(name: string, geo: THREE.BufferGeometry, matrices: THREE.Matrix4[], colors: THREE.Color[], castsShadow: boolean) {
     const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ flatShading: true }), matrices.length);
+    mesh.name = name;
     matrices.forEach((m, i) => { mesh.setMatrixAt(i,m); mesh.setColorAt(i,colors[i]); });
     mesh.castShadow = castsShadow;
     mesh.receiveShadow = true;
     scene.add(mesh);
+    return mesh;
   }
-  addInstances(new THREE.DodecahedronGeometry(1), stones, stoneColors, true);
-  addInstances(new THREE.CircleGeometry(1, 4), petals, petalColors, false);
+  addInstances("Coastal stones", new THREE.DodecahedronGeometry(1), stones, stoneColors, true);
+  addInstances("Cherry petals", new THREE.CircleGeometry(1, 4), petals, petalColors, false);
 }

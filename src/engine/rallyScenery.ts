@@ -1,3 +1,4 @@
+import { moveObject, pushable } from "./coastalPush.ts";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -8,8 +9,7 @@ export const ink = 0x232438, tyre = 0x26212c, ivory = 0xffefd2, silver = 0xbcc5c
 export const red = 0xfa412b, gold = 0xffb624, glass = 0x20435b, teal = 0x0ea7a0;
 type XYZ = [number, number, number];
 
-// Model in metres, facing local +Z. All painted parts of one stop share a
-// single draw call. Only the lettering and interactive screens stay separate.
+// Model in metres, facing local +Z. Merge painted parts by movable assembly.
 export function createStop(scene: THREE.Scene, obstacles: ObstacleOBB[], id: PortfolioId, yaw: number) {
   const site = portfolioSites.find(s => s.id === id)!;
   const root = new THREE.Group();
@@ -44,9 +44,12 @@ export function createStop(scene: THREE.Scene, obstacles: ObstacleOBB[], id: Por
     geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.normalize()));
     part(geo, color, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
   }
-  function collider(x: number, z: number, width: number, depth: number) {
+  function bounds(x: number, z: number, width: number, depth: number) {
     const p = root.localToWorld(new THREE.Vector3(x, 0, z));
-    obstacles.push({ x: p.x, z: p.z, heading: yaw, hx: width / 2, hz: depth / 2 });
+    return { x: p.x, z: p.z, heading: yaw, hx: width / 2, hz: depth / 2 };
+  }
+  function collider(x: number, z: number, width: number, depth: number) {
+    obstacles.push(bounds(x, z, width, depth));
   }
   function panel(x: number, y: number, z: number, w: number, h: number, tilt = 0) {
     const canvas = document.createElement("canvas");
@@ -81,6 +84,7 @@ export function createStop(scene: THREE.Scene, obstacles: ObstacleOBB[], id: Por
     }
   }
   function tyres(x: number, z: number, count: number, base = 0.05) {
+    const start = solids.length;
     for (let i = 0; i < count; i++) {
       const y = base + i * 0.36 + 0.18;
       const t = new THREE.TorusGeometry(0.425, 0.155, 8, 24).rotateX(Math.PI / 2);
@@ -89,11 +93,16 @@ export function createStop(scene: THREE.Scene, obstacles: ObstacleOBB[], id: Por
       cylinder(x, y + 0.035, z, 0.584, 0.025, 0x191a24);
       cylinder(x, y + 0.1, z, 0.3, 0.04, 0x171624);
     }
+    const stack = assemble(start);
+    obstacles.push(pushable(bounds(x, z, 1.16, 1.16), base + count * 0.36, 55, moveObject(stack)));
   }
   function cone(x: number, z: number) {
+    const start = solids.length;
     box(x, 0.065, z, 0.52, 0.13, 0.52, ink, 0.04);
     cylinder(x, 0.43, z, 0.05, 0.64, red, 0.22);
     cylinder(x, 0.49, z, 0.105, 0.12, ivory, 0.14);
+    const marker = assemble(start);
+    obstacles.push(pushable(bounds(x, z, 0.52, 0.52), 0.75, 8, moveObject(marker)));
   }
   // Signposts sit just off the racing line at the four access roads.
   function wayfinder() {
@@ -108,17 +117,28 @@ export function createStop(scene: THREE.Scene, obstacles: ObstacleOBB[], id: Por
       box(x + side * 1.25, y + 1.02, z, 0.14, 0.28, 0.15, gold);
     }
     box(x, y + 1.95, z, 3.79, 1.04, 0.17, gold, 0.065);
-    label(site.label.toUpperCase() + " " + arrow, x, y + 1.95, z + 0.093, 3.63, 0.87, "#252438");
-    collider(x, z, 3.69, 0.2);
+    const face = label(site.label.toUpperCase() + " " + arrow, x, y + 1.95, z + 0.093, 3.63, 0.87, "#252438");
+    const sign = assemble(0);
+    sign.add(face);
+    obstacles.push(pushable(bounds(x, z, 3.79, 0.2), 2.5, 65, moveObject(sign)));
   }
-  function finish() {
-    wayfinder();
-    const geometry = mergeGeometries(solids);
-    solids.forEach(g => g.dispose());
-    solids.length = 0;
+  function assemble(start: number) {
+    const parts = solids.splice(start);
+    const geometry = mergeGeometries(parts);
+    parts.forEach(g => g.dispose());
     const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     mesh.castShadow = mesh.receiveShadow = true;
-    root.add(mesh);
+    mesh.position.copy(root.position);
+    mesh.rotation.copy(root.rotation);
+    scene.add(mesh);
+    return mesh;
+  }
+  function finish() {
+    const building = assemble(0);
+    building.position.set(0, 0, 0);
+    building.rotation.set(0, 0, 0);
+    root.add(building);
+    wayfinder();
     root.updateMatrixWorld(true);
   }
   return { root, box, part, cylinder, rod, collider, panel, label, checks, tyres, cone, finish,

@@ -1,3 +1,4 @@
+import { moveInstances, pushable } from "./coastalPush.ts";
 import * as THREE from "three";
 import { makeDeterministicRng } from "./folioCanopy.ts";
 import { groundHeight, HERO_GARDEN } from "./coastalLayout.ts";
@@ -455,6 +456,9 @@ export function createCoastalHeroGarden(
     fObj.scale.setScalar(0.85 + rng() * 0.4);
     fObj.updateMatrix();
     centersInst.setMatrixAt(i, fObj.matrix);
+    const flower = [stemsInst, petalsInst, centersInst].map(mesh => moveInstances(mesh, i));
+    obstacles.push(pushable({ x: wx, z: wz, heading: 0, hx: 0.08, hz: 0.08 },
+      stalkH + 0.1, 0.1, (dx, dy, dz) => flower.forEach(move => move(dx, dy, dz))));
   }
   stemsInst.instanceMatrix.needsUpdate = true;
   petalsInst.instanceMatrix.needsUpdate = true;

@@ -52,6 +52,8 @@ export interface CarTelemetry {
   smoke: number;
   braking: boolean;
   airborne: boolean;
+  groundClearance?: number;
+  wheelOffsets?: Partial<Record<WheelCorner, number>>;
 }
 
 export interface CarRig {

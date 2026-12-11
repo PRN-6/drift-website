@@ -1,3 +1,4 @@
+import { moveObject, pushable } from "./coastalPush.ts";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
@@ -135,7 +136,7 @@ function extractFirstPrototype(root: THREE.Object3D): Map<string, THREE.BufferGe
  * folio-2025 3D assets (stepped pedestals, social sculptures, brick plinths, lanterns, crates)
  * with glowing diamond trigger pads and an open empty center left clear for a future statue.
  */
-export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: ObstacleOBB[]): CoastalSocialsController {
+export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: ObstacleOBB[], manager?: THREE.LoadingManager): CoastalSocialsController {
   const fontData = boldFontData as ArchitecturalFontData;
   const font = new FontLoader().parse(fontData as unknown as FontData);
 
@@ -147,17 +148,16 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
 
-  const textures = new THREE.TextureLoader();
+  const textures = new THREE.TextureLoader(manager);
   const paletteTex = textures.load("/folio-env/palette.png");
   paletteTex.flipY = false;
   paletteTex.colorSpace = THREE.SRGBColorSpace;
   paletteTex.magFilter = THREE.NearestFilter;
   const paletteMat = new THREE.MeshLambertMaterial({ map: paletteTex, side: THREE.DoubleSide });
 
-  const charcoalMat = new THREE.MeshLambertMaterial({ color: 0x2b2936 });
   const diamondRimMat = new THREE.MeshBasicMaterial({ color: 0x2a242c });
   const lanternAmberMat = new THREE.MeshBasicMaterial({ color: 0xffb945 });
-  materials.push(paletteMat, charcoalMat, diamondRimMat, lanternAmberMat);
+  materials.push(paletteMat, diamondRimMat, lanternAmberMat);
 
   const diamondOuterGeo = new THREE.PlaneGeometry(1.16, 1.16);
   diamondOuterGeo.rotateX(-Math.PI / 2);
@@ -195,9 +195,6 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
     const gy = groundHeight(px, pz);
     const arcYaw = Math.atan2((SOCIAL_PLAZA.x + 1.5) - px, (SOCIAL_PLAZA.z + 9.5) - pz);
     const faceYaw = arcYaw * 0.48 + 0.276 * 0.52;
-
-    // Register solid pedestal collision box immediately
-    obstacles.push({ x: px, z: pz, heading: faceYaw, hx: 0.86, hz: 0.86 });
 
     const sculptBaseY = gy + 0.48;
     const holder = new THREE.Group();
@@ -237,34 +234,16 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
     });
   }
 
-  // Register flanking entrance lantern collision boxes + crate stack collider on East margin
+  // Entrance lanterns and crates get colliders when their meshes are installed.
   const entranceSites: Array<[number, number]> = [
     [SOCIAL_PLAZA.x - 5.6, SOCIAL_PLAZA.z + 13.0],
     [SOCIAL_PLAZA.x + 5.6, SOCIAL_PLAZA.z + 13.8],
   ];
-  for (const [lx, lz] of entranceSites) {
-    obstacles.push({ x: lx, z: lz, heading: 0, hx: 0.58, hz: 0.75 });
-  }
   const crateCenter = { x: SOCIAL_PLAZA.x + 11.2, z: SOCIAL_PLAZA.z + 7.4 };
-  obstacles.push({ x: crateCenter.x, z: crateCenter.z, heading: 0.3, hx: 1.05, hz: 1.05 });
-
-  // Flat "SOCIALS" threshold marker flush on the entrance sand
-  const titleGeo = new TextGeometry("SOCIALS", { font, size: 0.96, depth: 0.08, curveSegments: 3, bevelEnabled: false });
-  titleGeo.rotateX(-Math.PI / 2);
-  titleGeo.computeBoundingBox();
-  const tb = titleGeo.boundingBox!;
-  titleGeo.translate(-(tb.min.x + tb.max.x) * 0.5, -tb.min.y, -(tb.min.z + tb.max.z) * 0.5);
-  geometries.push(titleGeo);
-  const titleMesh = new THREE.Mesh(titleGeo, charcoalMat);
-  const tx = SOCIAL_PLAZA.x, tz = SOCIAL_PLAZA.z + 13.3;
-  titleMesh.position.set(tx, groundHeight(tx, tz) + 0.005, tz);
-  titleMesh.rotation.y = 0.14;
-  titleMesh.receiveShadow = true;
-  group.add(titleMesh);
 
   // Load real folio-2025 social sculptures, pedestals, crates, bricks & lanterns cleanly
-  const draco = new DRACOLoader().setDecoderPath("/folio-env/draco/");
-  const loader = new GLTFLoader().setDRACOLoader(draco);
+  const draco = new DRACOLoader(manager).setDecoderPath("/folio-env/draco/");
+  const loader = new GLTFLoader(manager).setDRACOLoader(draco);
 
   const ready = Promise.all([
     loader.loadAsync("/folio-env/models/socials.glb"),
@@ -295,6 +274,7 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
           pedMesh.rotation.y = it.baseYaw;
           pedMesh.name = `SocialPedestal_${it.entry.id}`;
           group.add(pedMesh);
+          obstacles.push({ x: it.plinthX, z: it.plinthZ, heading: it.baseYaw, hx: 0.86, hz: 0.86 });
         }
 
         const iconGeo = it.entry.meshKey ? socialGeos.get(it.entry.meshKey) : undefined;
@@ -322,7 +302,7 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
         const crateSpecs: Array<[number, number, number, number]> = [
           [crateCenter.x - 0.4, cy, crateCenter.z + 0.2, 0.2],
           [crateCenter.x + 0.65, cy, crateCenter.z - 0.2, -0.35],
-          [crateCenter.x + 0.15, cy + 1.06, crateCenter.z + 0.02, 0.65],
+          [crateCenter.x + 0.42, cy, crateCenter.z + 1.05, 0.65],
         ];
         for (const [cx, py, cz, yaw] of crateSpecs) {
           const crate = new THREE.Mesh(crateGeo, paletteMat);
@@ -331,6 +311,8 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
           crate.rotation.y = yaw;
           crate.name = "FolioSocialCrate";
           group.add(crate);
+          obstacles.push(pushable({ x: cx, z: cz, heading: yaw, hx: 0.53, hz: 0.53 },
+            1.06, 36, moveObject(crate)));
         }
       }
 
@@ -361,6 +343,9 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
           gMesh.position.copy(fMesh.position);
           gMesh.scale.setScalar(lampScale);
           group.add(bMesh, fMesh, gMesh);
+          const pieces = [bMesh, fMesh, gMesh].map(moveObject);
+          obstacles.push(pushable({ x: lx, z: lz, heading: 0, hx: 0.58, hz: 0.75 },
+            2.1, 160, (dx, dy, dz) => pieces.forEach(move => move(dx, dy, dz))));
         }
       }
       for (const gltf of [socialsGltf, bricksGltf, lanternsGltf]) {
@@ -370,9 +355,6 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
           for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) mat.dispose();
         });
       }
-    })
-    .catch((err) => {
-      if (!disposed) console.warn("Could not load Folio Socials assets", err);
     })
     .finally(() => {
       draco.dispose();
