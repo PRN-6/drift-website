@@ -64,7 +64,7 @@ export function createCoastalDriver(
     sunColor: 0x76502d,
     shadowColor: 0x331e0e,
   });
-  const mudChunks = new MudSplashSystem(scene, surfaceElevation, 360);
+  const mudChunks = new MudSplashSystem(scene, surfaceElevation, 420);
   const cars: [CarRig, CarTelemetry][] = [];
   const splashCars: [CarRig, CarTelemetry][] = [];
   const mudCars: [CarRig, CarTelemetry][] = [];

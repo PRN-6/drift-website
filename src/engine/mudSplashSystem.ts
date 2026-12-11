@@ -33,14 +33,16 @@ export class MudSplashSystem {
   private readonly _dummy = new THREE.Object3D();
   private readonly _color = new THREE.Color();
   private readonly _tmpPos = new THREE.Vector3();
+  private readonly _dir = new THREE.Vector3();
+  private readonly _up = new THREE.Vector3(0, 1, 0);
 
   constructor(
     private readonly scene: THREE.Scene,
     private readonly groundHeight: (x: number, z: number) => number,
-    maxParticles = 360
+    maxParticles = 420
   ) {
     this.maxCount = maxParticles;
-    const geo = new THREE.IcosahedronGeometry(0.115, 0);
+    const geo = new THREE.IcosahedronGeometry(0.062, 0);
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     this.mesh = new THREE.InstancedMesh(geo, mat, maxParticles);
     this.mesh.name = "MudSplashParticles";
@@ -122,8 +124,8 @@ export class MudSplashSystem {
       return;
     }
 
-    const rate = 42 + intensity * 135;
-    this.wheelAccum = Math.min(28, this.wheelAccum + rate * dt);
+    const rate = 64 + intensity * 165;
+    this.wheelAccum = Math.min(36, this.wheelAccum + rate * dt);
     const fwdX = Math.sin(heading);
     const fwdZ = Math.cos(heading);
     const leftX = Math.cos(heading);
@@ -142,19 +144,19 @@ export class MudSplashSystem {
         w.steerPivot.localToWorld(this._tmpPos);
         const gy = this.groundHeight(this._tmpPos.x, this._tmpPos.z);
 
-        const throwSpeed = (2.1 + moveSpeed * 0.24) * (isRear ? 1.25 : 0.92);
-        const sideFling = sideSign * (0.85 + Math.random() * 2.15 + intensity * 1.4);
-        const upFling = (2.3 + intensity * 4.4 + moveSpeed * 0.14) * (0.68 + Math.random() * 0.65);
+        const throwSpeed = (2.3 + moveSpeed * 0.28) * (isRear ? 1.25 : 0.94);
+        const sideFling = sideSign * (0.95 + Math.random() * 2.25 + intensity * 1.45);
+        const upFling = (2.4 + intensity * 4.5 + moveSpeed * 0.14) * (0.66 + Math.random() * 0.68);
 
         this.spawn(
-          this._tmpPos.x + (Math.random() - 0.5) * 0.24,
-          Math.max(gy + 0.12, this._tmpPos.y + 0.06),
-          this._tmpPos.z + (Math.random() - 0.5) * 0.24,
-          carVx * 0.25 - fwdX * throwSpeed + leftX * sideFling + (Math.random() - 0.5) * 1.4,
+          this._tmpPos.x + (Math.random() - 0.5) * 0.22,
+          Math.max(gy + 0.1, this._tmpPos.y + 0.05),
+          this._tmpPos.z + (Math.random() - 0.5) * 0.22,
+          carVx * 0.24 - fwdX * throwSpeed + leftX * sideFling + (Math.random() - 0.5) * 1.35,
           upFling,
-          carVz * 0.25 - fwdZ * throwSpeed + leftZ * sideFling + (Math.random() - 0.5) * 1.4,
-          0.62 + intensity * 0.88,
-          0.48 + Math.random() * 0.34,
+          carVz * 0.24 - fwdZ * throwSpeed + leftZ * sideFling + (Math.random() - 0.5) * 1.35,
+          0.42 + Math.random() * 0.55 + intensity * 0.45,
+          0.42 + Math.random() * 0.30,
           wetMix
         );
       }
@@ -170,20 +172,20 @@ export class MudSplashSystem {
     strength: number,
     wetMix = 0.75
   ): void {
-    const count = Math.min(34, Math.max(8, Math.round(strength * 28)));
+    const count = Math.min(48, Math.max(12, Math.round(strength * 38)));
     for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
-      const radial = (2.2 + strength * 4.4) * (0.55 + Math.random() * 0.75);
-      const vy = (3.4 + strength * 5.2) * (0.65 + Math.random() * 0.65);
+      const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.42;
+      const radial = (2.4 + strength * 4.6) * (0.52 + Math.random() * 0.8);
+      const vy = (3.4 + strength * 5.2) * (0.62 + Math.random() * 0.72);
       this.spawn(
-        x + Math.cos(ang) * (0.45 + Math.random() * 0.75),
-        y + 0.18 + Math.random() * 0.15,
-        z + Math.sin(ang) * (0.45 + Math.random() * 0.75),
+        x + Math.cos(ang) * (0.42 + Math.random() * 0.72),
+        y + 0.16 + Math.random() * 0.14,
+        z + Math.sin(ang) * (0.42 + Math.random() * 0.72),
         carVx * 0.22 + Math.cos(ang) * radial,
         vy,
         carVz * 0.22 + Math.sin(ang) * radial,
-        0.78 + strength * 0.92,
-        0.55 + Math.random() * 0.36,
+        0.48 + Math.random() * 0.52 + strength * 0.46,
+        0.46 + Math.random() * 0.32,
         wetMix
       );
     }
@@ -227,16 +229,26 @@ export class MudSplashSystem {
         }
       }
 
-      const lifeFade = 1 - THREE.MathUtils.smoothstep(d.age / d.life, 0.7, 1.0);
-      const splatFlat = d.splatTime >= 0 ? 1.35 : 1.0;
-      const splatThin = d.splatTime >= 0 ? 0.32 : 1.0;
+      const lifeFade = 1 - THREE.MathUtils.smoothstep(d.age / d.life, 0.68, 1.0);
       this._dummy.position.copy(d.pos);
-      this._dummy.rotation.copy(d.rot);
-      this._dummy.scale.set(
-        d.scaleX * splatFlat * lifeFade,
-        d.scaleY * splatThin * lifeFade,
-        d.scaleZ * splatFlat * lifeFade
-      );
+      if (d.splatTime >= 0) {
+        this._dummy.rotation.copy(d.rot);
+        this._dummy.scale.set(d.scaleX * 1.45 * lifeFade, d.scaleY * 0.26 * lifeFade, d.scaleZ * 1.45 * lifeFade);
+      } else {
+        const speed = d.vel.length();
+        if (speed > 0.25) {
+          this._dir.copy(d.vel).multiplyScalar(1 / speed);
+          this._dummy.quaternion.setFromUnitVectors(this._up, this._dir);
+        } else {
+          this._dummy.rotation.copy(d.rot);
+        }
+        const stretch = 1 + Math.min(1.8, speed * 0.16);
+        this._dummy.scale.set(
+          d.scaleX * 0.68 * lifeFade,
+          d.scaleY * stretch * lifeFade,
+          d.scaleZ * 0.68 * lifeFade
+        );
+      }
       this._dummy.updateMatrix();
       this.mesh.setMatrixAt(i, this._dummy.matrix);
       i++;

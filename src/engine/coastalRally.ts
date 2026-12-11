@@ -121,8 +121,7 @@ function stationFrame(index: number, lateralOffset = 0) {
 
 export const rallyRamps: RallyRamp[] = [
   { ...stationFrame(16), entryLen: 4.5, crestLen: 0.36, dropLen: 0.85, halfWidth: 2.35, height: 1.48 },
-  { ...stationFrame(92), entryLen: 4.8, crestLen: 0.38, dropLen: 0.9, halfWidth: 2.4, height: 1.62 },
-  { ...stationFrame(154), entryLen: 5.0, crestLen: 0.4, dropLen: 0.9, halfWidth: 2.45, height: 1.68 },
+  { ...stationFrame(228), entryLen: 5.0, crestLen: 0.4, dropLen: 0.9, halfWidth: 2.45, height: 1.66 },
   { ...stationFrame(276), entryLen: 4.8, crestLen: 0.38, dropLen: 0.88, halfWidth: 2.4, height: 1.58 },
   { ...stationFrame(382), entryLen: 5.0, crestLen: 0.4, dropLen: 0.9, halfWidth: 2.45, height: 1.66 },
   { ...stationFrame(486), entryLen: 4.8, crestLen: 0.38, dropLen: 0.88, halfWidth: 2.35, height: 1.56 },
@@ -131,10 +130,8 @@ export const rallyRamps: RallyRamp[] = [
 export const rallyPits: RallyPitHole[] = [
   { ...stationFrame(52, -1.08), radius: 2.05, depth: 0.56 },
   { ...stationFrame(57, 1.05), radius: 2.15, depth: 0.62 },
-  { ...stationFrame(134, 1.04), radius: 2.1, depth: 0.58 },
-  { ...stationFrame(140, -1.02), radius: 2.2, depth: 0.64 },
-  { ...stationFrame(186, -1.02), radius: 2.15, depth: 0.62 },
-  { ...stationFrame(192, 1.04), radius: 2.2, depth: 0.60 },
+  { ...stationFrame(178, -1.02), radius: 2.15, depth: 0.62 },
+  { ...stationFrame(184, 1.04), radius: 2.2, depth: 0.60 },
   { ...stationFrame(299, -1.05), radius: 2.15, depth: 0.60 },
   { ...stationFrame(305, 1.02), radius: 2.1, depth: 0.58 },
   { ...stationFrame(353, 1.05), radius: 2.2, depth: 0.64 },
@@ -144,9 +141,9 @@ export const rallyPits: RallyPitHole[] = [
 ];
 
 export const rallyBumps: RallyBumpSection[] = [
-  { ...stationFrame(82), count: 4, wavelength: 3.5, halfWidth: 2.5, amp: 0.36 },
+  { ...stationFrame(83), count: 4, wavelength: 3.4, halfWidth: 2.45, amp: 0.36 },
   { ...stationFrame(208), count: 5, wavelength: 3.6, halfWidth: 2.55, amp: 0.38 },
-  { ...stationFrame(316), count: 5, wavelength: 3.6, halfWidth: 2.55, amp: 0.40 },
+  { ...stationFrame(318), count: 5, wavelength: 3.6, halfWidth: 2.55, amp: 0.40 },
   { ...stationFrame(432), count: 5, wavelength: 3.5, halfWidth: 2.5, amp: 0.38 },
   { ...stationFrame(520), count: 4, wavelength: 3.5, halfWidth: 2.5, amp: 0.36 },
 ];
