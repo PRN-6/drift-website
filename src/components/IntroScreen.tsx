@@ -546,7 +546,7 @@ export function IntroScreen({ status, progress, phase, onReveal, onPlay }: Intro
         <div className="intro-mobile-onepage" inert={!revealed}>
           <div className="intro-hero-stage">
             <div className="intro-aura" aria-hidden="true" />
-            <canvas ref={truckCanvas} className="intro-truck-canvas" aria-label="#28 Toyota T100 Rally Truck" />
+            <canvas ref={truckCanvas} className="intro-truck-canvas" aria-label="#06 PRN Custom T100 Rally Truck" />
           </div>
 
           <button
@@ -622,7 +622,7 @@ export function IntroScreen({ status, progress, phase, onReveal, onPlay }: Intro
           <div className="intro-center">
             <div className="intro-hero-stage">
               <div className="intro-aura" aria-hidden="true" />
-              <canvas ref={truckCanvas} className="intro-truck-canvas" aria-label="#28 Toyota T100 Rally Truck" />
+              <canvas ref={truckCanvas} className="intro-truck-canvas" aria-label="#06 PRN Custom T100 Rally Truck" />
             </div>
 
             <button

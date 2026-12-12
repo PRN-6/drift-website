@@ -128,7 +128,7 @@ function ControlsSheet({ title, close }: { title: string; close: () => void }) {
       <section className="controls-card">
         <header className="controls-card-header">
           <div className="controls-title-wrap">
-            <span className="controls-eyebrow">#28 PRN RALLY // GUIDE</span>
+            <span className="controls-eyebrow">#06 PRN RALLY // GUIDE</span>
             <h2 id="island-title">{title}</h2>
           </div>
           <button type="button" className="controls-close-btn" aria-label="Close" onClick={close}>
