@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { coastalAudio } from "../engine/coastalAudio.ts";
 import { destinations, islandAtlas, mapPosition, type Destination } from "../engine/coastalMap.ts";
 import { portfolioSites, type PortfolioId } from "../engine/coastalLayout.ts";
@@ -222,6 +222,226 @@ function ControlsSheet({ title, close }: { title: string; close: () => void }) {
   );
 }
 
+interface ContactFormState {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+}
+
+type ContactErrors = Partial<Record<keyof ContactFormState, string>>;
+
+function validateContactForm(form: ContactFormState): ContactErrors {
+  const next: ContactErrors = {};
+  if (!form.name.trim()) next.name = "Enter your name";
+  const mail = form.email.trim();
+  if (!mail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+    next.email = "Enter a valid email address";
+  }
+  if (!form.message.trim()) next.message = "Write a short message";
+  return next;
+}
+
+function buildMailtoHref(form: ContactFormState): string {
+  const sender = form.name.trim() || "Visitor";
+  const subject = encodeURIComponent(form.subject.trim() || `Message from ${sender} (PRN Island)`);
+  const bodyLines = [
+    form.message.trim() || "Hi Prinson,",
+    "",
+    `From: ${sender}${form.email.trim() ? ` <${form.email.trim()}>` : ""}`,
+  ];
+  return `mailto:${ABOUT_PROFILE.email}?subject=${subject}&body=${encodeURIComponent(bodyLines.join("\n"))}`;
+}
+
+function ContactSheet() {
+  const [form, setForm] = useState<ContactFormState>({ name: "", email: "", subject: "", message: "" });
+  const [errors, setErrors] = useState<ContactErrors>({});
+  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "fallback">("idle");
+  const [statusNote, setStatusNote] = useState("");
+  const [copiedEmail, setCopiedEmail] = useState(false);
+
+  const updateField = (field: keyof ContactFormState, value: string) => {
+    setForm(prev => ({ ...prev, [field]: value }));
+    if (errors[field]) {
+      setErrors(prev => {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    }
+    if (status === "sent" || status === "fallback") {
+      setStatus("idle");
+      setStatusNote("");
+    }
+  };
+
+  const copyEmail = () => {
+    coastalAudio.playClick();
+    navigator.clipboard?.writeText(ABOUT_PROFILE.email).catch(() => {});
+    setCopiedEmail(true);
+    window.setTimeout(() => setCopiedEmail(false), 1800);
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    coastalAudio.playClick();
+    const validation = validateContactForm(form);
+    if (Object.keys(validation).length > 0) {
+      setErrors(validation);
+      return;
+    }
+
+    setErrors({});
+    setStatus("sending");
+    setStatusNote("");
+
+    try {
+      const response = await fetch(ABOUT_PROFILE.contactEndpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          name: form.name.trim(),
+          email: form.email.trim(),
+          _replyto: form.email.trim(),
+          _subject: form.subject.trim() || `Message from ${form.name.trim()} — PRN Island`,
+          message: form.message.trim(),
+          _template: "table",
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as { success?: boolean | string; message?: string } | null;
+      const accepted = response.ok && payload?.success !== false && payload?.success !== "false";
+      if (!accepted) {
+        setStatus("fallback");
+        setStatusNote(payload?.message || "Direct relay unavailable right now — use Mail App below to send immediately.");
+        return;
+      }
+
+      setStatus("sent");
+      setStatusNote(`Delivered to ${ABOUT_PROFILE.email}. I'll reply soon!`);
+      setForm({ name: "", email: "", subject: "", message: "" });
+    } catch {
+      setStatus("fallback");
+      setStatusNote("Network request blocked or offline — click Open in Mail App to send directly.");
+    }
+  };
+
+  const mailtoHref = buildMailtoHref(form);
+
+  return (
+    <div className="contact-sheet">
+      <div className="contact-inbox-bar">
+        <div>
+          <small>DIRECT INBOX</small>
+          <strong>{ABOUT_PROFILE.email}</strong>
+        </div>
+        <button type="button" className="contact-copy-btn" onClick={copyEmail}>
+          {copiedEmail ? "COPIED" : "COPY"}
+        </button>
+      </div>
+
+      <form className="contact-form" noValidate onSubmit={handleSubmit}>
+        <div className="contact-field-row">
+          <label className="contact-field">
+            <span>YOUR NAME *</span>
+            <input
+              type="text"
+              name="name"
+              autoComplete="name"
+              placeholder="Prinson / Alex"
+              value={form.name}
+              aria-invalid={Boolean(errors.name)}
+              onChange={e => updateField("name", e.target.value)}
+            />
+            {errors.name && <em className="contact-field-err" role="alert">{errors.name}</em>}
+          </label>
+
+          <label className="contact-field">
+            <span>YOUR EMAIL *</span>
+            <input
+              type="email"
+              name="email"
+              autoComplete="email"
+              placeholder="you@domain.com"
+              value={form.email}
+              aria-invalid={Boolean(errors.email)}
+              onChange={e => updateField("email", e.target.value)}
+            />
+            {errors.email && <em className="contact-field-err" role="alert">{errors.email}</em>}
+          </label>
+        </div>
+
+        <label className="contact-field">
+          <span>SUBJECT</span>
+          <input
+            type="text"
+            name="subject"
+            placeholder="Project inquiry, role, or quick hello"
+            value={form.subject}
+            onChange={e => updateField("subject", e.target.value)}
+          />
+        </label>
+
+        <label className="contact-field">
+          <span>MESSAGE *</span>
+          <textarea
+            name="message"
+            rows={3}
+            placeholder="Write your message for Prinson..."
+            value={form.message}
+            aria-invalid={Boolean(errors.message)}
+            onChange={e => updateField("message", e.target.value)}
+          />
+          {errors.message && <em className="contact-field-err" role="alert">{errors.message}</em>}
+        </label>
+
+        {status === "sent" && (
+          <div className="contact-status is-sent" role="status">
+            <strong>Message sent!</strong> {statusNote}
+          </div>
+        )}
+        {status === "fallback" && (
+          <div className="contact-status is-warn" role="status">
+            <strong>Could not auto-relay:</strong> {statusNote}
+          </div>
+        )}
+
+        <div className="contact-actions">
+          <button type="submit" className="island-action-btn is-primary" disabled={status === "sending"}>
+            {status === "sending" ? "SENDING..." : "SEND MESSAGE ↗"}
+          </button>
+          <a
+            className="island-action-btn"
+            href={mailtoHref}
+            onClick={() => coastalAudio.playClick()}
+          >
+            OPEN IN MAIL APP ↗
+          </a>
+        </div>
+      </form>
+
+      <div className="contact-channels-head">
+        <small>OTHER CHANNELS</small>
+      </div>
+      <div className="island-links contact-links-grid">
+        {CODING_PROFILES.map(item => (
+          <a className="island-link" key={item.id} href={item.href} target={item.id === "email" ? "_self" : "_blank"} rel="noopener noreferrer">
+            <span><small>{item.label}</small>{item.handle}</span><span aria-hidden="true">↗</span>
+          </a>
+        ))}
+        <a className="island-link" href={ABOUT_PROFILE.chaiUrl} target="_blank" rel="noopener noreferrer">
+          <span><small>SUPPORT</small>Buy Me a Chai</span><span aria-hidden="true">↗</span>
+        </a>
+        <a className="island-link" href={ABOUT_PROFILE.resumeUrl} download={ABOUT_PROFILE.resumeFilename} target="_blank" rel="noopener noreferrer">
+          <span><small>CV / DOCUMENT</small>Download Resume (PDF)</span><span aria-hidden="true">↓</span>
+        </a>
+      </div>
+    </div>
+  );
+}
+
 export function IslandPanel({ view, player, close, travel }: IslandPanelProps) {
   const modal = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -277,19 +497,7 @@ export function IslandPanel({ view, player, close, travel }: IslandPanelProps) {
               </a>
             </div>
           </article>}
-          {view === "contact" && <div className="island-links">
-            {CODING_PROFILES.map(item => (
-              <a className="island-link" key={item.id} href={item.href} target={item.id === "email" ? "_self" : "_blank"} rel="noopener noreferrer">
-                <span><small>{item.label}</small>{item.handle}</span><span aria-hidden="true">↗</span>
-              </a>
-            ))}
-            <a className="island-link" href={ABOUT_PROFILE.chaiUrl} target="_blank" rel="noopener noreferrer">
-              <span><small>SUPPORT</small>Buy Me a Chai</span><span aria-hidden="true">↗</span>
-            </a>
-            <a className="island-link" href={ABOUT_PROFILE.resumeUrl} download={ABOUT_PROFILE.resumeFilename} target="_blank" rel="noopener noreferrer">
-              <span><small>CV / DOCUMENT</small>Download Resume (PDF)</span><span aria-hidden="true">↓</span>
-            </a>
-          </div>}
+          {view === "contact" && <ContactSheet />}
         </section>
       )}
     </dialog>

@@ -65,6 +65,8 @@ export const ABOUT_PROFILE = {
   quote: "If I don't have to do it, I won't. If I have to do it, I'll make it quick.",
   quoteAuthor: "Houtarou Oreki",
   location: "India",
+  email: "prinsonroyal1@gmail.com",
+  contactEndpoint: "https://formsubmit.co/ajax/prinsonroyal1@gmail.com",
   resumeUrl: "/resume.pdf",
   resumeFilename: "Prinson_Nazareth_Resume.pdf",
   chaiUrl: "https://buymeachai.ezee.li/prinson",

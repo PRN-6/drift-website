@@ -296,6 +296,9 @@ export function startCoastalWorld(
     syncInput();
   }
   function keyboard(event: KeyboardEvent) {
+    if (event.target instanceof HTMLElement && (event.target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName))) {
+      return;
+    }
     if (event.type === "keydown") coastalAudio.unlock();
     if (inspecting && event.type === "keydown" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey) {
       if (bindings[event.code] && event.code !== "Space") {

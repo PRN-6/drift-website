@@ -43,8 +43,6 @@ export function App() {
   const [activeKeys, setActiveKeys] = useState<InputState>({
     forward: false, backward: false, left: false, right: false, handbrake: false,
   });
-  const [muted, setMuted] = useState(() => coastalAudio.isMuted());
-  useEffect(() => coastalAudio.subscribe(() => setMuted(coastalAudio.isMuted())), []);
   useEffect(() => {
     const unlock = () => coastalAudio.unlock();
     window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
@@ -126,9 +124,12 @@ export function App() {
   useEffect(() => {
     if (introState === "done" && !view) canvas.current?.focus({ preventScroll: true });
   }, [introState, view]);
+  const isEditableTarget = (target: EventTarget | null) =>
+    target instanceof HTMLElement && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+
   useEffect(() => {
     function muteKey(event: KeyboardEvent) {
-      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || isEditableTarget(event.target)) return;
       if (event.code === "KeyN") {
         coastalAudio.toggleMuted();
       }
@@ -140,7 +141,7 @@ export function App() {
   useEffect(() => {
     if (introState === "idle" && revealed) {
       function introKey(event: KeyboardEvent) {
-        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || isEditableTarget(event.target)) return;
         if (event.code === "Enter" && !(event.target instanceof Element && event.target.closest("button, a"))) {
           event.preventDefault();
           handlePlay();
@@ -156,7 +157,10 @@ export function App() {
         event.preventDefault();
         coastalAudio.playClick();
         setView(null);
-      } else if (event.code === "KeyM") {
+        return;
+      }
+      if (isEditableTarget(event.target)) return;
+      if (event.code === "KeyM") {
         event.preventDefault();
         coastalAudio.playClick();
         setView(view === "map" ? null : "map");
@@ -188,7 +192,7 @@ export function App() {
       <canvas ref={canvas} tabIndex={0} aria-label="Coastal drive. Use WASD or arrow keys to drive, Space to drift and R to respawn. M opens the island map. E opens a nearby area. N toggles sound. Scroll or pinch to zoom." />
       <div className="coast-edge-blur" aria-hidden="true" />
       {status === "ready" && entered && <>
-        {isShowcaseView ? (
+        {isShowcaseView && (
           <>
             <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label={view === "work" ? "Leave Work" : "Leave Projects"} onClick={() => { coastalAudio.playClick(); setView(null); }}>×</button>
             <div className="projects-hud-bar" role="region" aria-label={view === "work" ? "Flagship product controls" : "Active project showcase controls"}>
@@ -230,9 +234,6 @@ export function App() {
               </div>
             </div>
           </>
-        ) : (
-          !view && <button className="map-trigger" type="button" title="Island map (M)" aria-label="Open island map"
-            onClick={() => { coastalAudio.playClick(); setView("map"); }}><img src="/folio-env/map.svg" alt="" /><span>Map</span><kbd>M</kbd></button>
         )}
         {promptVisible && (
           <button
@@ -259,34 +260,6 @@ export function App() {
           close={() => setView(null)} travel={site => { world.current?.travel(site); setView(null); }} />}
       </>}
       {status === "ready" && entered && !view && <div className="coast-driving"><DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} /></div>}
-      {entered && !view && <div className="coast-tools">
-          <span className="coast-key-hint">WASD / arrows to drive | Space to drift | N sound</span>
-          <button
-            type="button"
-            className={muted ? "is-muted" : undefined}
-            onClick={() => { coastalAudio.toggleMuted(); canvas.current?.focus(); }}
-            aria-label={muted ? "Unmute sound" : "Mute sound"}
-            aria-pressed={!muted}
-            title={muted ? "Unmute sound (N)" : "Mute sound (N)"}
-          >
-            {muted ? (
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M11 5 6 9H2v6h4l5 4V5Z" />
-                <path d="m22 9-6 6M16 9l6 6" />
-              </svg>
-            ) : (
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M11 5 6 9H2v6h4l5 4V5Z" />
-                <path d="M15.5 8.5a5 5 0 0 1 0 7M18.6 5.6a9.2 9.2 0 0 1 0 12.8" />
-              </svg>
-            )}
-          </button>
-          <button type="button" onClick={() => { coastalAudio.playClick(); world.current?.reset(); canvas.current?.focus(); }} aria-label="Respawn car" title="Respawn car (R)">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-              <path d="M4 11a8 8 0 1 1 2.3 6.6M4 5v6h6" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        </div>}
       {introState !== "done" && (
         <IntroScreen
           status={status}
