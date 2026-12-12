@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { coastalAudio } from "../engine/coastalAudio.ts";
 import { destinations, islandAtlas, mapPosition, type Destination } from "../engine/coastalMap.ts";
 import { portfolioSites, type PortfolioId } from "../engine/coastalLayout.ts";
 import { CHANNELS, PRODUCTS } from "../portfolioData.ts";
@@ -22,10 +23,10 @@ function IslandMap({ player, travel }: Pick<IslandPanelProps, "player" | "travel
   }, []);
   return <>
     <div className="island-chart">
-      <canvas ref={image} aria-label="Island coastline, rally trails and forest" />
+      <canvas ref={image} aria-label="Island coastline, rally trails, forest and northwest football pitch" />
       {destinations.map(site => (
-        <button type="button" className="island-pin" key={site.id} style={mapPosition(site.x, site.z)}
-          aria-label={`Travel to ${site.label}`} onClick={() => travel(site)}>
+        <button type="button" className="island-pin" key={site.id} data-site={site.id} style={mapPosition(site.x, site.z)}
+          aria-label={`Travel to ${site.label}`} onClick={() => { coastalAudio.playEnter("travel"); travel(site); }}>
           <span>{site.label}</span>
         </button>
       ))}
@@ -36,12 +37,34 @@ function IslandMap({ player, travel }: Pick<IslandPanelProps, "player" | "travel
   </>;
 }
 
+const CONTROL_GROUPS = [
+  {
+    heading: "Driving & Drift",
+    rows: [
+      { keys: ["W", "↑"], label: "Accelerate forward" },
+      { keys: ["S", "↓"], label: "Brake & reverse" },
+      { keys: ["A", "D"], label: "Steer left / right (or ← / →)" },
+      { keys: ["SPACE"], label: "Handbrake slide & rally drift" },
+      { keys: ["R"], label: "Respawn truck & reset props" },
+    ],
+  },
+  {
+    heading: "Explore & Controls",
+    rows: [
+      { keys: ["ENTER", "E"], label: "Open nearby area or click prompt" },
+      { keys: ["M"], label: "Open island map & fast travel" },
+      { keys: ["N"], label: "Mute / unmute world sound" },
+      { keys: ["SCROLL"], label: "Zoom camera in & out" },
+    ],
+  },
+] as const;
+
 function Work() {
   const [active, setActive] = useState(PRODUCTS[0]);
   return <>
     <div className="work-picker">
       {PRODUCTS.map(product => <button type="button" key={product.id} aria-pressed={active.id === product.id}
-        onClick={() => setActive(product)}>{product.name}</button>)}
+        onClick={() => { coastalAudio.playClick(); setActive(product); }}>{product.name}</button>)}
     </div>
     <article className="work-summary" aria-live="polite">
       <h3>{active.tagline}</h3>
@@ -59,14 +82,18 @@ export function IslandPanel({ view, player, close, travel }: IslandPanelProps) {
     return () => dialog.close();
   }, []);
   const title = view === "map" ? "Island map" : portfolioSites.find(site => site.id === view)?.label;
+  const handleClose = () => {
+    coastalAudio.playClick();
+    close();
+  };
   return (
     <dialog className={`island-dialog island-${view}`} ref={modal} aria-labelledby="island-title"
-      onCancel={event => { event.preventDefault(); close(); }}
-      onClick={event => { if (event.target === event.currentTarget) close(); }}>
+      onCancel={event => { event.preventDefault(); handleClose(); }}
+      onClick={event => { if (event.target === event.currentTarget) handleClose(); }}>
       <section>
         <header>
           <h2 id="island-title">{title}</h2>
-          <button type="button" aria-label="Close" onClick={close}>&times;</button>
+          <button type="button" aria-label="Close" onClick={handleClose}>&times;</button>
         </header>
         {view === "map" && <IslandMap player={player} travel={travel} />}
         {view === "work" && <Work />}
@@ -83,6 +110,23 @@ export function IslandPanel({ view, player, close, travel }: IslandPanelProps) {
             <a className="island-link" key={item.id} href={item.href} target={item.id === "email" ? "_self" : "_blank"} rel="noopener noreferrer">
               <span><small>{item.label}</small>{item.handle}</span><span aria-hidden="true">↗</span>
             </a>
+          ))}
+        </div>}
+        {view === "controls" && <div className="controls-panel">
+          {CONTROL_GROUPS.map(group => (
+            <div className="controls-group" key={group.heading}>
+              <h3>{group.heading}</h3>
+              <ul className="controls-list">
+                {group.rows.map(row => (
+                  <li key={row.label}>
+                    <span className="controls-keycaps">
+                      {row.keys.map(k => <kbd key={k}>{k}</kbd>)}
+                    </span>
+                    <span className="controls-action">{row.label}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
         </div>}
       </section>

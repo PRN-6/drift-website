@@ -42,7 +42,27 @@ export function bankDistance(x: number, z: number) {
 }
 
 export const SOCIAL_PLAZA = { x: 45.0, z: -27.5, radius: 17.0 } as const;
-export const HERO_GARDEN = { x: 20.5, z: -25.8, radius: 4.8 } as const;
+export const HERO_GARDEN = { x: 85.27, z: 25.02, yaw: 0.18 } as const;
+export const FOOTBALL_PITCH = { x: -118, z: -55, width: 28, length: 44, elevation: 2.15 } as const;
+export const FIREFLY_LANTERN = { x: -23, z: 30, radius: 5, reach: 8 } as const;
+export const REEF_KEYS = { x: -96, z: 76, halfWidth: 11.5, halfDepth: 5 } as const;
+export const PAPER_AIRFIELD = { x: 80, z: 77, radius: 6 } as const;
+
+export function playAreaEdge(x: number, z: number) {
+  const keys = Math.max(Math.abs(x - REEF_KEYS.x) - REEF_KEYS.halfWidth, Math.abs(z - REEF_KEYS.z) - REEF_KEYS.halfDepth);
+  const airfield = Math.hypot(x - PAPER_AIRFIELD.x, z - PAPER_AIRFIELD.z) - PAPER_AIRFIELD.radius;
+  return Math.min(keys, airfield);
+}
+
+// Distance from the touchlines, negative on the playing surface.
+export function pitchEdge(x: number, z: number) {
+  return Math.max(Math.abs(x - FOOTBALL_PITCH.x) - FOOTBALL_PITCH.width / 2,
+    Math.abs(z - FOOTBALL_PITCH.z) - FOOTBALL_PITCH.length / 2);
+}
+
+export function pitchMud(x: number, z: number) {
+  return 1 - smooth(pitchEdge(x, z), 0.8, 3.2);
+}
 
 function segDist(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
   const vx = bx - ax, vz = bz - az;
@@ -56,9 +76,25 @@ export const portfolioSites = [
   { id: "work", label: "Work", x: -72, z: 29, entryX: -72, entryZ: 47 },
   { id: "contact", label: "Contact", x: 87, z: -62, entryX: 107, entryZ: -62 },
   { id: "about", label: "About", x: 17, z: -58, entryX: -1, entryZ: -54 },
+  { id: "controls", label: "Controls", x: 86, z: 29, entryX: 84, entryZ: 43 },
 ] as const;
 export type PortfolioId = typeof portfolioSites[number]["id"];
 export const mapStand = { x: 7.8, z: -10.3 };
+
+const controlsSite = portfolioSites.find(site => site.id === "controls")!;
+const gardenCos = Math.cos(HERO_GARDEN.yaw), gardenSin = Math.sin(HERO_GARDEN.yaw);
+
+// Positive inside the planted beds. Both the ground cover and blossoms use this outline.
+export function controlsBedDepth(x: number, z: number) {
+  const dx = x - controlsSite.x, dz = z - controlsSite.z;
+  if (Math.abs(dx) > 12 || Math.abs(dz) > 12) return -1;
+  const u = dx * gardenCos - dz * gardenSin, v = dx * gardenSin + dz * gardenCos;
+  const edge = 10.1 - Math.hypot(u, (v + 0.3) * 1.03) + 0.24 * Math.sin(u * 1.1 + v * 0.65);
+  const driveway = Math.max(Math.abs(u + Math.sin(v * 0.38)) - 1.65, -1.65 - v);
+  const keys = Math.max(Math.abs(Math.abs(u) - 4.95) - 1.3, Math.abs(v + 4.1) - 1.1);
+  const arch = Math.max(Math.abs(u) - 5.98, v + 6.37);
+  return Math.min(edge, driveway, keys, arch, Math.hypot(u, v + 4.05) - 1.0);
+}
 
 function portfolioDistance(x: number, z: number) {
   let distance = Infinity;
@@ -83,7 +119,8 @@ export function trailDistance(x: number, z: number, stage = rallyAt(x, z)) {
   const headlands = Math.max(Math.abs(Math.abs(x) - 103 - 5 * Math.sin(z * 0.09)) - 2.45,
     Math.min(z + (x > 0 ? 5 : 15), 48 - z));
   const loop = roundedBox(x + 3 * Math.sin(z * 0.059), z + 4 * Math.sin(x * 0.047), 137, 86, 29);
-  const plaza = Math.min(socialPlazaDistance(x, z), portfolioDistance(x, z));
+  const lanternClearing = Math.hypot(x - FIREFLY_LANTERN.x, z - FIREFLY_LANTERN.z) - FIREFLY_LANTERN.radius;
+  const plaza = Math.min(socialPlazaDistance(x, z), portfolioDistance(x, z), lanternClearing, playAreaEdge(x, z));
   return Math.min(stage.edge, Math.abs(loop) - 3.4, Math.max(loop, Math.min(spur, headlands, plaza)));
 }
 
@@ -181,7 +218,7 @@ export function meadow(x: number, z: number, bank = bankDistance(x, z), trail = 
   const edge = 0.45 * Math.sin(x * 1.2 + z * 0.8) + 0.27 * Math.cos(z * 1.8 - x);
   const mud = mudBogAt(x, z);
   const feat = rallyFeatureAt(x, z);
-  return smooth(bank + edge, 0.9, 2.9) * smooth(trail + edge, 0.25, 2.1) * (1 - Math.max(mud.mudMask, feat.mud));
+  return smooth(bank + edge, 0.9, 2.9) * smooth(trail + edge, 0.25, 2.1) * (1 - Math.max(mud.mudMask, feat.mud, pitchMud(x, z)));
 }
 
 export function groundHeight(
@@ -193,6 +230,9 @@ export function groundHeight(
   feat: RallyFeatureSample = rallyFeatureAt(x, z)
 ) {
   let baseH = rawGroundHeight(x, z, bank, grass);
+  const playEdge = playAreaEdge(x, z);
+  if (playEdge < 4.5) baseH = MathUtils.lerp(x < 0 ? 1.65 : 2.55, baseH, smooth(playEdge, 0.6, 4.5));
+  baseH = MathUtils.lerp(FOOTBALL_PITCH.elevation, baseH, smooth(pitchEdge(x, z), 2.4, 6.5));
   // Gravel fords lift just the road bed, leaving deeper channels on either side.
   if (bank < 0) return MathUtils.lerp(baseH, Math.max(baseH, -0.24), 1 - smooth(stage.edge, 0, 3));
   const rut = 1 - smooth(Math.abs(Math.abs(stage.offset) - 0.86), 0.1, 0.54);

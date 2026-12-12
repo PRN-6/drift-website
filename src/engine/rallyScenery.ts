@@ -109,6 +109,7 @@ export function createStop(scene: THREE.Scene, obstacles: ObstacleOBB[], id: Por
     const turns = {
       projects: [-58, -11, "↗"], work: [-77, 41, "↗"],
       contact: [98, -67, "←"], about: [5, -60, "→"],
+      controls: [88.6, 40.2, "↖"],
     } as const;
     const [wx, wz, arrow] = turns[id];
     const { x, y, z } = root.worldToLocal(new THREE.Vector3(wx, groundHeight(wx, wz), wz));

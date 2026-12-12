@@ -5,16 +5,23 @@ import { groundHeight, mapStand, type PortfolioId } from "./coastalLayout.ts";
 import { islandAtlas } from "./coastalMap.ts";
 import { createProjectWorkshop } from "./projectWorkshop.ts";
 import { createStop } from "./rallyScenery.ts";
-import { buildDriverPodium, buildRadioTrailer, buildServicePark } from "./rallyLocations.ts";
+import { buildControlsShrine, buildDriverPodium, buildRadioTrailer, buildServicePark } from "./rallyLocations.ts";
 
-export function createPortfolioAreas(scene: THREE.Scene, obstacles: ObstacleOBB[], manager?: THREE.LoadingManager) {
+export function createPortfolioAreas(
+  scene: THREE.Scene,
+  obstacles: ObstacleOBB[],
+  manager?: THREE.LoadingManager,
+  extras?: Array<{ object: THREE.Object3D; id: PortfolioId | "map" }>
+) {
   const targets = new Map<THREE.Object3D, PortfolioId | "map">();
+  for (const extra of extras ?? []) targets.set(extra.object, extra.id);
   const workshop = createProjectWorkshop(scene, obstacles, manager);
   targets.set(workshop.root, "projects");
   const stops = [
     { id: "work", build: buildServicePark, yaw: -0.04 },
     { id: "contact", build: buildRadioTrailer, yaw: 0.08 },
     { id: "about", build: buildDriverPodium, yaw: 0.43 },
+    { id: "controls", build: buildControlsShrine, yaw: 0.18 },
   ] as const;
   const models = stops.map(({ id, build, yaw }) => {
     const model = createStop(scene, obstacles, id, yaw);

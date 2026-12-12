@@ -4,7 +4,7 @@ import type { CarRig, CarTelemetry, InputState } from "../types/arena.ts";
 import { PlayerDriftPhysics } from "./carPhysics.ts";
 import { createStudioEnvironment } from "./createStudioEnvironment.ts";
 import { setupCarRig } from "./carRig.ts";
-import { bankDistance, coast, groundHeight, meadow, mudBogAt, trailDistance } from "./coastalLayout.ts";
+import { bankDistance, coast, groundHeight, meadow, mudBogAt, pitchMud, trailDistance } from "./coastalLayout.ts";
 import { SkidMarkSystem } from "./skidMarks.ts";
 import { DriftSmokeSystem } from "./smokeSystem.ts";
 import { MudSplashSystem } from "./mudSplashSystem.ts";
@@ -39,6 +39,19 @@ function releaseCarModel(root: THREE.Object3D) {
 export interface CoastalDynamicProps {
   stepDynamic: (dt: number, car: PlayerDriftPhysics) => number;
   resetDynamic: () => void;
+  onCollision?: (strength: number, heavy: boolean) => void;
+  onSplashBurst?: (strength: number, watery: number) => void;
+}
+
+export interface CoastalDriverAudioFrame {
+  speedMs: number;
+  throttle: boolean;
+  airborne: boolean;
+  gravelIntensity: number;
+  waterIntensity: number;
+  mudIntensity: number;
+  coastProximity: number;
+  meadowAmount: number;
 }
 
 export function createCoastalDriver(
@@ -95,6 +108,7 @@ export function createCoastalDriver(
   let rollShockVel = 0;
   let prevPitPuddle = 0;
   let wasInSplashZone = false;
+  let wasInWater = false;
   let airborne = false;
   let dropBounce = false;
   let skyDropping = false;
@@ -120,6 +134,7 @@ export function createCoastalDriver(
     rollShockVel = 0;
     prevPitPuddle = 0;
     wasInSplashZone = false;
+    wasInWater = false;
     airborne = false;
     dropBounce = false;
     skyDropping = false;
@@ -196,10 +211,22 @@ export function createCoastalDriver(
     scene.add(rig.root);
   });
 
-  function update(dt: number, input: InputState): { respawned: boolean; impact: number } {
-    if (!rig || dt <= 0) return { respawned: false, impact: 0 };
+  const idleAudio: CoastalDriverAudioFrame = {
+    speedMs: 0,
+    throttle: false,
+    airborne: false,
+    gravelIntensity: 0,
+    waterIntensity: 0,
+    mudIntensity: 0,
+    coastProximity: 1,
+    meadowAmount: 0.4,
+  };
+
+  function update(dt: number, input: InputState): { respawned: boolean; impact: number; audio: CoastalDriverAudioFrame } {
+    if (!rig || dt <= 0) return { respawned: false, impact: 0, audio: idleAudio };
     elapsed += dt;
     let maxImpact = 0;
+    let heavyWallImpact = 0;
     const steps = Math.ceil(dt * 90);
     const stepDt = dt / steps;
     const maxX = coast.halfWidth - 8;
@@ -212,7 +239,7 @@ export function createCoastalDriver(
       const stage = rallyAt(car.pos.x, car.pos.z);
       const featStep = rallyFeatureAt(car.pos.x, car.pos.z);
       const mudStep = mudBogAt(car.pos.x, car.pos.z);
-      const mud = Math.max(mudStep.mudMask, stage.mud, featStep.mud);
+      const mud = Math.max(mudStep.mudMask, stage.mud, featStep.mud, pitchMud(car.pos.x, car.pos.z));
       const grip = airborne ? 0.08 : 1 - mud * 0.24 - featStep.puddle * 0.16;
       car.isAirborne = airborne;
       car.update(stepDt, input, undefined, grip, true);
@@ -256,6 +283,7 @@ export function createCoastalDriver(
             car.vel.x -= vn * 1.25 * r.tx;
             car.vel.z -= vn * 1.25 * r.tz;
             maxImpact = Math.max(maxImpact, -vn * 0.8);
+            heavyWallImpact = Math.max(heavyWallImpact, -vn * 0.14);
           }
         } else if (onGroundApproach && along > -r.entryLen * 0.55 && Math.abs(across) > r.halfWidth - 0.12 && Math.abs(across) < r.halfWidth + 0.65) {
           const side = Math.sign(across) || 1;
@@ -264,6 +292,7 @@ export function createCoastalDriver(
             car.vel.x -= vSide * 1.15 * side * rx;
             car.vel.z -= vSide * 1.15 * side * rz;
             maxImpact = Math.max(maxImpact, -vSide * 0.5);
+            heavyWallImpact = Math.max(heavyWallImpact, -vSide * 0.12);
           }
         }
       }
@@ -312,7 +341,7 @@ export function createCoastalDriver(
     const rampNow = rallyRampAt(x, z);
     const rampFront = rallyRampAt(x + fx * (wheelbase * 0.5), z + fz * (wheelbase * 0.5));
     const bog = mudBogAt(x, z);
-    const mud = Math.max(bog.mudMask, feat.mud, stage.mud * THREE.MathUtils.smoothstep(bank, 0, 1.75));
+    const mud = Math.max(bog.mudMask, feat.mud, pitchMud(x, z), stage.mud * THREE.MathUtils.smoothstep(bank, 0, 1.75));
     const puddleMix = Math.max(bog.wetZone, feat.puddle);
     let landingBurst = 0;
 
@@ -375,6 +404,7 @@ export function createCoastalDriver(
             airVy = 4.2;
             airGravity = 19.5;
             maxImpact = Math.max(maxImpact, 9.5);
+            heavyWallImpact = Math.max(heavyWallImpact, 0.95);
             landingBurst = 1.0;
           } else {
             const thud = Math.max(0, -airVy - 1.2);
@@ -391,9 +421,13 @@ export function createCoastalDriver(
             if (thud > 0.3) {
               car.vel.multiplyScalar(1 - Math.min(0.16, thud * 0.016));
               maxImpact = Math.max(maxImpact, thud * 1.2);
+              heavyWallImpact = Math.max(heavyWallImpact, Math.min(1.2, thud * 0.14));
               landingBurst = Math.min(1, thud * 0.16);
               if (mud > 0.16 || puddleMix > 0.1 || wetFactor > 0.12) {
-                mudChunks.emitSplashBurst(x, groundY, z, car.vel.x, car.vel.z, Math.max(0.55, landingBurst), Math.max(0.5, puddleMix));
+                const splashStrength = Math.max(0.55, landingBurst);
+                const splashWatery = Math.max(0.5, puddleMix, wetFactor);
+                mudChunks.emitSplashBurst(x, groundY, z, car.vel.x, car.vel.z, splashStrength, splashWatery);
+                dynamicProps.onSplashBurst?.(splashStrength, splashWatery);
               }
             }
           }
@@ -409,12 +443,22 @@ export function createCoastalDriver(
       // Instant radial crater splash fountain when slamming into a water-filled pit or bog
       const inSplashZone = puddleMix > 0.12;
       if (!airborne && (!wasInSplashZone && inSplashZone && moveSpeed > 2.8 || (feat.puddle - prevPitPuddle > 0.22 && moveSpeed > 3.2))) {
-        mudChunks.emitSplashBurst(x, groundY, z, car.vel.x, car.vel.z, Math.min(1, 0.45 + moveSpeed * 0.045), 0.92);
+        const splashStrength = Math.min(1, 0.45 + moveSpeed * 0.045);
+        mudChunks.emitSplashBurst(x, groundY, z, car.vel.x, car.vel.z, splashStrength, 0.92);
+        dynamicProps.onSplashBurst?.(splashStrength, Math.max(0.42, wetFactor));
         suspVy -= 1.4;
         pitchShockVel -= 0.9;
       }
+      const inWaterZone = wetFactor > 0.14;
+      if (!airborne && !wasInWater && inWaterZone && moveSpeed > 2.5) {
+        dynamicProps.onSplashBurst?.(Math.min(1, 0.35 + moveSpeed * 0.05), 0.96);
+      }
       wasInSplashZone = inSplashZone;
+      wasInWater = inWaterZone;
       prevPitPuddle = feat.puddle;
+      if (heavyWallImpact > 0.16) {
+        dynamicProps.onCollision?.(heavyWallImpact, true);
+      }
       prevRampHeight = rampNow?.height ?? 0;
     } else if (!airborne) {
       airY = groundY;
@@ -514,7 +558,20 @@ export function createCoastalDriver(
     waterSplash.update(dt, splashCars);
     mudSplash.update(dt, mudCars);
     mudChunks.update(dt);
-    return { respawned: false, impact: maxImpact };
+    return {
+      respawned: false,
+      impact: maxImpact,
+      audio: {
+        speedMs: moveSpeed,
+        throttle: Boolean(input.forward || input.backward),
+        airborne,
+        gravelIntensity: telemetry.smoke,
+        waterIntensity: airborne ? 0 : wetFactor * THREE.MathUtils.smoothstep(moveSpeed, 0.8, 11.5),
+        mudIntensity: airborne ? 0 : Math.min(1, mudSplashSource * THREE.MathUtils.smoothstep(moveSpeed, 0.8, 11.5)),
+        coastProximity: 1 - THREE.MathUtils.smoothstep(bank, 0, 22),
+        meadowAmount: meadow(x, z, bank, trail),
+      },
+    };
   }
   return {
     position: car.pos, get heading() { return car.heading; }, ready, update, reset, travel, triggerSkyDrop,

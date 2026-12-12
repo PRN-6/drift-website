@@ -57,6 +57,7 @@ const STOP_YAWS: Record<string, number> = {
   projects: 0.12,
   contact: 0.08,
   about: 0.43,
+  controls: 0.18,
 };
 
 function colorize(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
@@ -245,6 +246,15 @@ function buildAreaPropSpecs(): AreaPropSpec[] {
       addLocal(x, z, yaw, 6.9, 0.1, "crate", 0.84, 0.18);
       addLocal(x, z, yaw, 6.0, 1.2, "barrel", 0, 0, 0xe89c24);
       addLocal(x, z, yaw, 5.0, 4.8, "cone", 0);
+    } else if (site.id === "controls") {
+      // Frame the Controls garden driveway entrance on sandy apron outside the flower bed
+      addLocal(x, z, yaw, -4.8, 9.2, "tyre", 0, 0.12);
+      addLocal(x, z, yaw, -4.8, 9.2, "tyre", 0.30, 0.78);
+      addLocal(x, z, yaw, -3.5, 9.8, "cone", 0);
+      addLocal(x, z, yaw, 4.8, 9.2, "crate", 0, 0.24);
+      addLocal(x, z, yaw, 4.8, 9.2, "crate", 0.84, -0.2);
+      addLocal(x, z, yaw, 5.7, 8.6, "barrel", 0, 0, 0x168f88);
+      addLocal(x, z, yaw, 3.5, 9.8, "cone", 0);
     }
   }
 

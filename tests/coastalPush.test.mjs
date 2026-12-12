@@ -106,6 +106,8 @@ test("rocks and boulder statue stay fixed while surrounding flowers remain pusha
   const statueObj = scene.getObjectByName("FantasyHeroStatue");
   assert.equal(statueObj.position.z, statueStart.z);
 
+  // The approach to the statue can brush flowers before the direct flower hit.
+  collisions.reset();
   const flowerRes = collisions.step(1 / 60, approach(flower, 12));
   assert.ok(flowerRes.impact > 0 && flower.z > flowerStartZ);
   collisions.reset();

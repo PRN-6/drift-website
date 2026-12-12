@@ -1,11 +1,13 @@
 import { moveInstances, pushable } from "./coastalPush.ts";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { makeDeterministicRng } from "./folioCanopy.ts";
-import { groundHeight, HERO_GARDEN } from "./coastalLayout.ts";
+import { controlsBedDepth, groundHeight, HERO_GARDEN } from "./coastalLayout.ts";
 import type { ObstacleOBB } from "../types/arena.ts";
 
 export interface CoastalHeroGardenController {
   group: THREE.Group;
+  statue: THREE.Group;
   dispose: () => void;
 }
 
@@ -155,7 +157,8 @@ export function createCoastalHeroGarden(
   const statueRoot = new THREE.Group();
   statueRoot.name = "FantasyHeroStatue";
   statueRoot.position.set(HERO_GARDEN.x, baseY, HERO_GARDEN.z);
-  statueRoot.rotation.y = 0.38;
+  // Orient Himmel facing toward the incoming Controls forecourt & camera
+  statueRoot.rotation.y = HERO_GARDEN.yaw;
   group.add(statueRoot);
 
   const addPart = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
@@ -184,7 +187,7 @@ export function createCoastalHeroGarden(
   obstacles.push({
     x: HERO_GARDEN.x,
     z: HERO_GARDEN.z,
-    heading: 0.38,
+    heading: 0.18,
     hx: 1.15,
     hz: 1.15,
   });
@@ -382,12 +385,28 @@ export function createCoastalHeroGarden(
   ivyLeaves.castShadow = true;
   statueRoot.add(ivyLeaves);
 
-  // 10. Dense Enchanted Blue Flower Garden around the statue & rocky base (instanced + breeze sway!)
-  const flowerCount = 220;
-  const petalGeo = reg(createFivePetalFlowerGeometry(0.19, 0.11));
-  const stemGeo = reg(new THREE.CylinderGeometry(0.015, 0.02, 0.34, 4));
-  stemGeo.translate(0, 0.17, 0);
-  const dotGeo = reg(new THREE.SphereGeometry(0.042, 5, 4));
+  // Staggered clumps cover the whole forecourt, following its terrain and curved entrance path.
+  const clumps: { x: number; z: number }[] = [];
+  for (let row = -13; row <= 19; row++) {
+    for (let col = -15; col <= 15; col++) {
+      const x = HERO_GARDEN.x + (col + (row & 1) * 0.5 + (rng() - 0.5) * 0.42) * 0.82;
+      const z = HERO_GARDEN.z + (row + (rng() - 0.5) * 0.42) * 0.77;
+      if (controlsBedDepth(x, z) > 0.22) clumps.push({ x, z });
+    }
+  }
+  const bloomsPerClump = 5;
+  const flowerCount = clumps.length * bloomsPerClump;
+  const petalGeo = reg(createFivePetalFlowerGeometry(0.22, 0.26));
+  const stalk = new THREE.CylinderGeometry(0.012, 0.018, 0.34, 4, 1, true).translate(0, 0.17, 0);
+  const leafBlade = new THREE.Shape();
+  leafBlade.moveTo(0, 0);
+  leafBlade.quadraticCurveTo(0.1, 0.13, 0.035, 0.32);
+  leafBlade.quadraticCurveTo(-0.09, 0.13, 0, 0);
+  const leafA = new THREE.ShapeGeometry(leafBlade, 2).rotateZ(0.98).translate(0, 0.06, 0);
+  const leafB = leafA.clone().rotateY(2.65).translate(0, 0.05, 0);
+  const stemGeo = reg(mergeGeometries([stalk, leafA, leafB]));
+  for (const part of [stalk, leafA, leafB]) part.dispose();
+  const dotGeo = reg(new THREE.IcosahedronGeometry(0.037, 0));
 
   const windOnBeforeCompile = (shader: THREE.WebGLProgramParametersWithUniforms) => {
     shader.uniforms.uWindTime = time;
@@ -402,7 +421,7 @@ export function createCoastalHeroGarden(
       );
   };
 
-  const stemMat = new THREE.MeshLambertMaterial({ color: 0x4b7f3e });
+  const stemMat = new THREE.MeshLambertMaterial({ color: 0x438652, side: THREE.DoubleSide });
   stemMat.onBeforeCompile = windOnBeforeCompile;
   const petalMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
   petalMat.onBeforeCompile = windOnBeforeCompile;
@@ -413,26 +432,19 @@ export function createCoastalHeroGarden(
   const stemsInst = new THREE.InstancedMesh(stemGeo, stemMat, flowerCount);
   const petalsInst = new THREE.InstancedMesh(petalGeo, petalMat, flowerCount);
   const centersInst = new THREE.InstancedMesh(dotGeo, centerMat, flowerCount);
+  petalsInst.name = "Controls garden blue blossoms";
   petalsInst.castShadow = true;
 
   const bluePalette = [
-    new THREE.Color("#3b82f6"),
-    new THREE.Color("#4f9cf9"),
-    new THREE.Color("#2563eb"),
-    new THREE.Color("#73b4ff"),
-    new THREE.Color("#6366f1"),
+    new THREE.Color("#2459d6"), new THREE.Color("#387dee"), new THREE.Color("#579efa"),
+    new THREE.Color("#8bc5ff"), new THREE.Color("#435ed3"),
   ];
 
   const fObj = new THREE.Object3D();
-  for (let i = 0; i < flowerCount; i++) {
-    const innerRing = i < 65;
-    const ang = rng() * Math.PI * 2;
-    const radius = innerRing ? 0.82 + rng() * 0.85 : 1.55 + Math.pow(rng(), 0.72) * (HERO_GARDEN.radius - 1.5);
-    const wx = HERO_GARDEN.x + Math.cos(ang) * radius;
-    const wz = HERO_GARDEN.z + Math.sin(ang) * radius;
-    const wy = groundHeight(wx, wz) + (innerRing ? Math.max(0, (1.28 - radius) * 0.25) : 0);
-
-    const hScale = 0.75 + rng() * 0.75;
+  const tip = new THREE.Vector3();
+  function plant(i: number, wx: number, wz: number, hue: number, height: number) {
+    const wy = groundHeight(wx, wz);
+    const hScale = height * (0.74 + rng() * 0.58);
     const tiltX = (rng() - 0.5) * 0.45;
     const tiltZ = (rng() - 0.5) * 0.45;
     const yaw = rng() * Math.PI * 2;
@@ -445,21 +457,33 @@ export function createCoastalHeroGarden(
 
     // Blossom head perched atop stalk tip
     const stalkH = 0.34 * hScale;
-    const tip = new THREE.Vector3(0, stalkH, 0).applyEuler(fObj.rotation).add(fObj.position);
+    tip.set(0, stalkH, 0).applyEuler(fObj.rotation).add(fObj.position);
     fObj.position.copy(tip);
     fObj.rotation.set(tiltX * 0.7 + 0.15, yaw, tiltZ * 0.7);
     fObj.scale.setScalar(0.75 + rng() * 0.65);
     fObj.updateMatrix();
     petalsInst.setMatrixAt(i, fObj.matrix);
-    petalsInst.setColorAt(i, bluePalette[i % bluePalette.length]);
+    petalsInst.setColorAt(i, bluePalette[hue]);
 
     fObj.scale.setScalar(0.85 + rng() * 0.4);
     fObj.updateMatrix();
     centersInst.setMatrixAt(i, fObj.matrix);
-    const flower = [stemsInst, petalsInst, centersInst].map(mesh => moveInstances(mesh, i));
-    obstacles.push(pushable({ x: wx, z: wz, heading: 0, hx: 0.08, hz: 0.08 },
-      stalkH + 0.1, 0.1, (dx, dy, dz) => flower.forEach(move => move(dx, dy, dz))));
   }
+  clumps.forEach(({ x, z }, index) => {
+    const start = index * bloomsPerClump, phase = rng() * Math.PI * 2;
+    // Neighbouring clumps share a dominant blue, with lighter flowers mixed through the bed.
+    const band = Math.sin(x * 0.57 + Math.sin(z * 0.51)) + 0.65 * Math.cos(z * 0.72);
+    const hue = band < -0.55 ? 0 : band > 0.72 ? 3 : 1;
+    const height = 0.82 + rng() * 0.65;
+    for (let j = 0; j < bloomsPerClump; j++) {
+      const angle = phase + j * 2.4, r = Math.sqrt(j / bloomsPerClump) * 0.36;
+      plant(start + j, x + r * Math.cos(angle), z + r * Math.sin(angle),
+        rng() < 0.68 ? hue : Math.floor(rng() * bluePalette.length), height);
+    }
+    const parts = [stemsInst, petalsInst, centersInst].map(mesh => moveInstances(mesh, start, bloomsPerClump));
+    obstacles.push(pushable({ x, z, heading: 0, hx: 0.25, hz: 0.25 }, height * 0.45, 0.1,
+      (dx, dy, dz) => parts.forEach(move => move(dx, dy, dz))));
+  });
   stemsInst.instanceMatrix.needsUpdate = true;
   petalsInst.instanceMatrix.needsUpdate = true;
   if (petalsInst.instanceColor) petalsInst.instanceColor.needsUpdate = true;
@@ -468,6 +492,7 @@ export function createCoastalHeroGarden(
 
   return {
     group,
+    statue: statueRoot,
     dispose() {
       scene.remove(group);
       stemsInst.dispose();

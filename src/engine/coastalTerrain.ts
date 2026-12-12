@@ -4,7 +4,7 @@ import { makeDeterministicRng } from "./folioCanopy.ts";
 import { nearCoastalProp } from "./coastalPropSites.ts";
 import { rallyAt, rallyFeatureAt } from "./coastalRally.ts";
 
-import { bankDistance, coast, COASTAL_MUD_BOGS, groundHeight, meadow, mudBogAt, trailDistance } from "./coastalLayout.ts";
+import { bankDistance, coast, COASTAL_MUD_BOGS, controlsBedDepth, groundHeight, meadow, mudBogAt, pitchMud, trailDistance } from "./coastalLayout.ts";
 
 const smooth = THREE.MathUtils.smoothstep;
 export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
@@ -89,6 +89,7 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
   const clay = new THREE.Color("#eb9a5c"), beach = new THREE.Color("#ffd089"), rallySand = new THREE.Color("#f5bf70");
   const mud = new THREE.Color("#4e331f"), deepMud = new THREE.Color("#26170c");
   const moss = new THREE.Color("#ad9d49"), color = new THREE.Color();
+  const gardenGreen = new THREE.Color("#567e5b");
 
   // World-space vertices share exact samples along tile seams. Each tile can be culled independently.
   for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++) {
@@ -112,12 +113,16 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
       fords[i] = 1 - smooth(stage.edge, -0.4, 0.9);
       stages[i * 3] = stage.offset;
       stages[i * 3 + 1] = fords[i] * dryLand;
-      stages[i * 3 + 2] = Math.max(stage.mud, feat.mud) * dryLand * (1 - bog.wetZone);
+      const fieldMud = pitchMud(x, z);
+      stages[i * 3 + 2] = Math.max(stage.mud, feat.mud, fieldMud) * dryLand * (1 - bog.wetZone);
       points.setY(i, y);
       banks[i] = bank;
       const roadSand = (1 - smooth(trail, -0.2, 1.35)) * smooth(bank, 0.9, 3.8);
       paving[i] = Math.max(roadSand, 1 - vegetation) * (1 - Math.max(bog.mudMask, feat.mud) * 0.85);
       color.copy(beach).lerp(clay, smooth(bank, -0.3, 3.3)).lerp(rallySand, roadSand * 0.85).lerp(moss, vegetation * 0.88);
+      const bed = controlsBedDepth(x, z);
+      if (bed > -0.35) color.lerp(gardenGreen, smooth(bed, -0.35, 0.55));
+      if (fieldMud > 0) color.lerp(mud, fieldMud);
       const rutRipple = 0.86 + 0.14 * Math.sin(x * 3.1 + z * 2.4);
       if (bog.mudMask > 0) {
         color.lerp(mud, bog.mudMask * 0.93 * rutRipple).lerp(deepMud, bog.wetZone * 0.62);

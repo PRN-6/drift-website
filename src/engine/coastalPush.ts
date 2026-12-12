@@ -91,10 +91,17 @@ export function createCoastalCollisions(obstacles: Fixture[]) {
 
   function step(dt: number, car: PlayerDriftPhysics) {
     while (indexed < obstacles.length) index(obstacles[indexed++], true);
-    let impact = 0;
-    for (const box of moving) impact = Math.max(impact, contact(car, box));
+    let propImpact = 0;
+    let heavyImpact = 0;
+    const record = (box: Fixture) => {
+      const hit = contact(car, box);
+      if (hit <= 0) return;
+      if (box.body) propImpact = Math.max(propImpact, hit);
+      else heavyImpact = Math.max(heavyImpact, hit);
+    };
+    for (const box of moving) record(box);
     const nearby = cells.get(cell(car.pos.x) * 1024 + cell(car.pos.z));
-    if (nearby) for (const box of nearby) impact = Math.max(impact, contact(car, box));
+    if (nearby) for (const box of nearby) record(box);
 
     const moved = moving.size > 0;
     const drag = Math.exp(-5.2 * dt);
@@ -111,7 +118,7 @@ export function createCoastalCollisions(obstacles: Fixture[]) {
         index(box, true);
       }
     }
-    return { impact, moved };
+    return { impact: Math.max(propImpact, heavyImpact), propImpact, heavyImpact, moved };
   }
 
   function reset() {

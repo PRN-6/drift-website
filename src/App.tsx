@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { startCoastalWorld } from "./engine/startCoastalWorld.ts";
+import { startCoastalWorld, type NearbyLocation } from "./engine/startCoastalWorld.ts";
+import { coastalAudio } from "./engine/coastalAudio.ts";
 import type { CoastalSocialActive } from "./engine/coastalSocialsPlaza.ts";
 
 import { IslandPanel, type IslandView } from "./components/IslandPanel.tsx";
@@ -18,16 +19,39 @@ export function App() {
   const onReveal = useCallback(() => setRevealed(true), []);
   const diveTimers = useRef<number[]>([]);
   const [view, setView] = useState<IslandView | null>(null);
-  const [nearby, setNearby] = useState<IslandView | null>(null);
+  const [nearby, setNearby] = useState<NearbyLocation | null>(null);
+  const [firefliesReleased, setFirefliesReleased] = useState(0);
+  const activateNearby = useCallback(() => {
+    if (nearby === "airfield" || nearby === "fireflies") world.current?.activateAttraction(nearby);
+    else if (nearby) {
+      coastalAudio.playEnter("open");
+      setView(nearby);
+    }
+  }, [nearby]);
   const [activeSocial, setActiveSocial] = useState<CoastalSocialActive | null>(null);
   const [activeKeys, setActiveKeys] = useState<InputState>({
     forward: false, backward: false, left: false, right: false, handbrake: false,
   });
+  const [muted, setMuted] = useState(() => coastalAudio.isMuted());
+  useEffect(() => coastalAudio.subscribe(() => setMuted(coastalAudio.isMuted())), []);
+  useEffect(() => {
+    const unlock = () => coastalAudio.unlock();
+    window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
+    window.addEventListener("keydown", unlock, { capture: true, passive: true });
+    const onHide = () => { if (document.hidden) coastalAudio.silenceDriving(); };
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      window.removeEventListener("keydown", unlock, { capture: true });
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, []);
   const setTouchInput = useCallback((key: keyof InputState, pressed: boolean) => {
     world.current?.setTouchInput(key, pressed);
   }, []);
   const startWorldEntry = useCallback(() => {
     if (introState !== "idle") return;
+    coastalAudio.playEnter("start");
     setIntroState("diving");
     const tFade = window.setTimeout(() => {
       setIntroState("fading");
@@ -50,6 +74,7 @@ export function App() {
       try {
         const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView, areaPrompt, {
           waitForIntro: true,
+          onFireflyRelease: setFirefliesReleased,
           onProgress(done, total) {
             // Include the final scene setup step. Nested GLTF requests can grow the total.
             if (world.current === coast) setProgress(prev => Math.max(prev, Math.floor(100 * done / (total + 1))));
@@ -83,6 +108,17 @@ export function App() {
     if (introState === "done" && !view) canvas.current?.focus({ preventScroll: true });
   }, [introState, view]);
   useEffect(() => {
+    function muteKey(event: KeyboardEvent) {
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.code === "KeyN") {
+        coastalAudio.toggleMuted();
+      }
+    }
+    window.addEventListener("keydown", muteKey);
+    return () => window.removeEventListener("keydown", muteKey);
+  }, []);
+
+  useEffect(() => {
     if (introState === "idle" && revealed) {
       function introKey(event: KeyboardEvent) {
         if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -99,41 +135,44 @@ export function App() {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.code === "Escape" && view) {
         event.preventDefault();
+        coastalAudio.playClick();
         setView(null);
       } else if (event.code === "KeyM") {
         event.preventDefault();
+        coastalAudio.playClick();
         setView(view === "map" ? null : "map");
       } else if (!view && nearby && (event.code === "KeyE" ||
         (event.code === "Enter" && !(event.target instanceof Element && event.target.closest("button, a"))))) {
         event.preventDefault();
-        setView(nearby);
+        activateNearby();
       }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [handlePlay, introState, nearby, revealed, status, view]);
+  }, [activateNearby, handlePlay, introState, nearby, revealed, status, view]);
 
   const entered = introState === "done";
+  const nearbyAction = nearby === "fireflies" ? "Release a firefly" : nearby === "airfield" ? "Launch a plane" : null;
 
   return (
     <main className={view === "projects" ? "coast viewing-projects" : "coast"}>
-      <canvas ref={canvas} tabIndex={0} aria-label="Coastal drive. Use WASD or arrow keys to drive, Space to drift and R to respawn. M opens the island map. E opens a nearby area. Scroll or pinch to zoom." />
+      <canvas ref={canvas} tabIndex={0} aria-label="Coastal drive. Use WASD or arrow keys to drive, Space to drift and R to respawn. M opens the island map. E opens a nearby area. N toggles sound. Scroll or pinch to zoom." />
       <div className="coast-edge-blur" aria-hidden="true" />
       {status === "ready" && entered && <>
         {view === "projects" ?
-          <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label="Leave Projects" onClick={() => setView(null)}>×</button> :
+          <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label="Leave Projects" onClick={() => { coastalAudio.playClick(); setView(null); }}>×</button> :
           <button className="map-trigger" type="button" title="Island map (M)" aria-label="Open island map"
-            onClick={() => setView("map")}><img src="/folio-env/map.svg" alt="" /><span>Map</span><kbd>M</kbd></button>}
+            onClick={() => { coastalAudio.playClick(); setView("map"); }}><img src="/folio-env/map.svg" alt="" /><span>Map</span><kbd>M</kbd></button>}
         {nearby && !view && (
           <button
             type="button"
             ref={areaPrompt}
             className="area-prompt"
-            aria-label={`Open ${nearby === "map" ? "Island map" : nearby} (Enter)`}
-            title="Open (Enter)"
-            onClick={() => setView(nearby)}
+            aria-label={`${nearbyAction ?? `Open ${nearby === "map" ? "Island map" : nearby}`} (Enter)`}
+            title={`${nearbyAction ?? "Open"} (E or Enter)`}
+            onClick={activateNearby}
           >
-            <span className="area-prompt-label">{nearby === "map" ? "Map" : nearby}</span>
+            <span className="area-prompt-label">{nearbyAction ?? (nearby === "map" ? "Map" : nearby)}</span>
             <svg className="area-prompt-diamond" width="58" height="58" viewBox="0 0 64 64" fill="none" aria-hidden="true">
               <path fill="#251f2b" d="M32 0 64 32 32 64 0 32Z" />
               <path stroke="#ffffff" strokeWidth="3.2" d="M32 9 55 32 32 55 9 32Z" />
@@ -141,6 +180,7 @@ export function App() {
             </svg>
           </button>
         )}
+        {nearby === "fireflies" && !view && <output className="sr-only" aria-live="polite">Fireflies released: {firefliesReleased}</output>}
         {view && view !== "projects" && world.current && <IslandPanel key={view} view={view} player={world.current.player()}
           close={() => setView(null)} travel={site => { world.current?.travel(site); setView(null); }} />}
       </>}
@@ -150,7 +190,10 @@ export function App() {
           <span className="coast-social-handle">{activeSocial.handle}</span>
           <button
             type="button"
-            onClick={() => window.open(activeSocial.href, "_blank", "noopener,noreferrer")}
+            onClick={() => {
+              coastalAudio.playEnter("open");
+              window.open(activeSocial.href, "_blank", "noopener,noreferrer");
+            }}
           >
             Open ↗
           </button>
@@ -158,8 +201,28 @@ export function App() {
       )}
       {status === "ready" && entered && !view && <div className="coast-driving"><DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} /></div>}
       {entered && !view && <div className="coast-tools">
-          <span className="coast-key-hint">WASD / arrows to drive | Space to drift</span>
-          <button type="button" onClick={() => { world.current?.reset(); canvas.current?.focus(); }} aria-label="Respawn car" title="Respawn car (R)">
+          <span className="coast-key-hint">WASD / arrows to drive | Space to drift | N sound</span>
+          <button
+            type="button"
+            className={muted ? "is-muted" : undefined}
+            onClick={() => { coastalAudio.toggleMuted(); canvas.current?.focus(); }}
+            aria-label={muted ? "Unmute sound" : "Mute sound"}
+            aria-pressed={!muted}
+            title={muted ? "Unmute sound (N)" : "Mute sound (N)"}
+          >
+            {muted ? (
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+                <path d="m22 9-6 6M16 9l6 6" />
+              </svg>
+            ) : (
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+                <path d="M15.5 8.5a5 5 0 0 1 0 7M18.6 5.6a9.2 9.2 0 0 1 0 12.8" />
+              </svg>
+            )}
+          </button>
+          <button type="button" onClick={() => { coastalAudio.playClick(); world.current?.reset(); canvas.current?.focus(); }} aria-label="Respawn car" title="Respawn car (R)">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
               <path d="M4 11a8 8 0 1 1 2.3 6.6M4 5v6h6" strokeLinecap="round" strokeLinejoin="round" />
             </svg>

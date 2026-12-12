@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import { MapControls } from "three/examples/jsm/controls/MapControls.js";
 import { addCoastalTerrain } from "./coastalTerrain.ts";
+import { addFootballPitch } from "./coastalFootball.ts";
+import { createFireflyLantern } from "./coastalFireflies.ts";
+import { createPaperAirfield, createReefKeys } from "./coastalPlaygrounds.ts";
 import { createCoastalCollisions } from "./coastalPush.ts";
 import { addRallyMarkers } from "./coastalRallyMarkers.ts";
 import { addCoastalDetails, addCoastalGroves } from "./coastalGroves.ts";
@@ -10,6 +13,7 @@ import { createCoastalHeroGarden } from "./coastalHeroGarden.ts";
 import { createCoastalAreaProps } from "./coastalAreaProps.ts";
 import { createCoastalDriver } from "./coastalDriver.ts";
 import { createPortfolioAreas } from "./coastalAreas.ts";
+import { coastalAudio } from "./coastalAudio.ts";
 import { groundHeight, mapStand, portfolioSites, type PortfolioId } from "./coastalLayout.ts";
 import { rallyFeatureAt } from "./coastalRally.ts";
 import type { Destination } from "./coastalMap.ts";
@@ -20,14 +24,16 @@ const bindings: Record<string, keyof InputState> = {
   KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", Space: "handbrake",
 };
 
+export type NearbyLocation = PortfolioId | "map" | "fireflies" | "airfield";
+
 export function startCoastalWorld(
   canvas: HTMLCanvasElement,
   onInput: (input: InputState) => void,
   onSocialChange: (social: CoastalSocialActive | null) => void,
-  onLocation: (location: PortfolioId | "map" | null) => void,
+  onLocation: (location: NearbyLocation | null) => void,
   onOpen: (location: PortfolioId | "map") => void,
   areaPrompt?: { current: HTMLButtonElement | null },
-  options?: { waitForIntro?: boolean; onProgress?: (done: number, total: number) => void }
+  options?: { waitForIntro?: boolean; onProgress?: (done: number, total: number) => void; onFireflyRelease?: (count: number) => void }
 ) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
@@ -73,22 +79,29 @@ export function startCoastalWorld(
   });
   const terrainField = addCoastalTerrain(scene, time);
   const groves = addCoastalGroves(scene, time, manager);
+  const disposePitch = addFootballPitch(scene, groves.obstacles);
+  const lantern = createFireflyLantern(scene, groves.obstacles);
+  const airfield = createPaperAirfield(scene, groves.obstacles);
+  const reefKeys = createReefKeys(scene, groves.obstacles, hz => coastalAudio.playReefNote(hz));
   addRallyMarkers(scene, groves.obstacles);
   addCoastalDetails(scene, groves.obstacles);
   const nameLetters = createCoastalNameLetters(scene);
   const socialsPlaza = createCoastalSocialsPlaza(scene, groves.obstacles, manager);
   const heroGarden = createCoastalHeroGarden(scene, groves.obstacles, time);
   const areaProps = createCoastalAreaProps(scene);
-  const areas = createPortfolioAreas(scene, groves.obstacles, manager);
+  const areas = createPortfolioAreas(scene, groves.obstacles, manager, [{ object: heroGarden.statue, id: "controls" }]);
   const workshop = areas.workshop;
   const closeUp = new THREE.PerspectiveCamera(26, 1, 0.1, 180);
   const focus = new THREE.Vector3();
   const projected = new THREE.Vector3();
-  const promptAnchors: Record<PortfolioId | "map", THREE.Vector3> = {
+  const promptAnchors: Record<NearbyLocation, THREE.Vector3> = {
+    fireflies: lantern.anchor,
+    airfield: airfield.anchor,
     work: new THREE.Vector3(-69.6, groundHeight(-69.6, 29.8) + 1.55, 29.8),
     projects: new THREE.Vector3(-49.8, groundHeight(-49.8, -26.8) + 1.45, -26.8),
-    contact: new THREE.Vector3(89.6, groundHeight(89.6, -61.2) + 1.55, -61.2),
+    contact: new THREE.Vector3(89.0, groundHeight(89.0, -59.4) + 1.5, -59.4),
     about: new THREE.Vector3(19.6, groundHeight(19.6, -57.2) + 1.55, -57.2),
+    controls: new THREE.Vector3(89.6, groundHeight(89.6, 30.2) + 1.5, 30.2),
     map: new THREE.Vector3(mapStand.x, groundHeight(mapStand.x, mapStand.z) + 1.85, mapStand.z),
   };
   const sky = new THREE.Color(0x87d9f6);
@@ -117,7 +130,7 @@ export function startCoastalWorld(
     driver.setVisible(t < 0.72);
     renderer.render(scene, closeUp);
   }
-  let nearby: PortfolioId | "map" | null = null;
+  let nearby: NearbyLocation | null = null;
   let paused = false;
   let waitingIntro = Boolean(options?.waitForIntro);
   let entering = false;
@@ -134,7 +147,20 @@ export function startCoastalWorld(
       const areaStep = areaProps.step(dt, car);
       const contact = collisions.step(dt, car);
       if (contact.moved || benchStep.moved || letterStep.dirtyShadows || areaStep.dirtyShadows) dynamicMoved = true;
+      const propHit = Math.max(contact.propImpact, benchStep.impact, letterStep.impact, areaStep.impact);
+      const heavyHit = contact.heavyImpact * 0.14;
+      if (heavyHit > 0.16 && heavyHit >= propHit) {
+        coastalAudio.playCollision(heavyHit, "heavy");
+      } else if (propHit > 0.14) {
+        coastalAudio.playCollision(propHit, "prop");
+      }
       return Math.max(contact.impact, benchStep.impact, letterStep.impact, areaStep.impact);
+    },
+    onCollision(strength, heavy) {
+      coastalAudio.playCollision(strength, heavy ? "heavy" : "prop");
+    },
+    onSplashBurst(strength, watery) {
+      coastalAudio.playSplashBurst(strength, watery);
     },
     resetDynamic() {
       groves.resetDynamic();
@@ -163,6 +189,7 @@ export function startCoastalWorld(
       // The angled roofs extend to the right in the fixed driving view.
       if (site.id === "work") target.x += 1.25 * amount;
       if (site.id === "projects") target.x += 0.74 * amount;
+      if (site.id === "controls") target.z -= 1.0 * amount;
       target.z -= amount * 3.22;
       target.y += amount * 0.6;
     }
@@ -205,9 +232,11 @@ export function startCoastalWorld(
     syncInput();
   }
   function keyboard(event: KeyboardEvent) {
+    if (event.type === "keydown") coastalAudio.unlock();
     if (inspecting && event.type === "keydown" && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey) {
       if (bindings[event.code] && event.code !== "Space") {
         event.preventDefault();
+        coastalAudio.playClick();
         workshop.navigate(["KeyA", "KeyW", "ArrowUp", "ArrowLeft"].includes(event.code) ? -1 : 1);
       }
       return;
@@ -216,8 +245,12 @@ export function startCoastalWorld(
     const down = event.type === "keydown";
     if (down && (event.metaKey || event.ctrlKey || event.altKey)) return;
     if (down && event.code === "Space" && event.target instanceof HTMLButtonElement) return;
-    if (event.code === "KeyR" && down && !event.repeat) reset();
+    if (event.code === "KeyR" && down && !event.repeat) {
+      coastalAudio.playClick();
+      reset();
+    }
     if ((event.code === "Enter" || event.code === "KeyE") && down && !event.repeat && activeSocial) {
+      coastalAudio.playEnter("open");
       window.open(activeSocial.href, "_blank", "noopener,noreferrer");
       return;
     }
@@ -234,19 +267,55 @@ export function startCoastalWorld(
     ), inspecting ? closeUp : camera);
     return ray;
   }
+  function nearbyAttraction() {
+    if (lantern.inRange(driver.position.x, driver.position.z)) return "fireflies";
+    if (airfield.inRange(driver.position.x, driver.position.z)) return "airfield";
+    return null;
+  }
+  function activateAttraction(id: "fireflies" | "airfield") {
+    if (disposed || waitingIntro || paused || inspecting || transition || id !== nearbyAttraction()) return;
+    if (id === "fireflies") {
+      const count = lantern.release();
+      options?.onFireflyRelease?.(count);
+    } else airfield.launch();
+    coastalAudio.playClick();
+  }
+  function pickAttraction(ray: THREE.Raycaster) {
+    const id = nearbyAttraction();
+    if (id && (id === "fireflies" ? lantern : airfield).hit(ray)) return id;
+    return null;
+  }
   function hoverArea(event: MouseEvent) {
     if (inspecting && transition === 1) canvas.style.cursor = workshop.pick(pointerRay(event)) ? "pointer" : "";
-    else if (!paused && !transition) canvas.style.cursor = areas.pick(pointerRay(event)) ? "pointer" : "";
+    else if (!paused && !transition) {
+      const ray = pointerRay(event);
+      canvas.style.cursor = pickAttraction(ray) || areas.pick(ray) ? "pointer" : "";
+    }
   }
   function pickArea(event: MouseEvent) {
+    coastalAudio.unlock();
     if (paused || waitingIntro) return;
     const ray = pointerRay(event);
     if (inspecting || transition > 0) {
-      if (inspecting && transition === 1) workshop.pick(ray)?.();
+      if (inspecting && transition === 1) {
+        const action = workshop.pick(ray);
+        if (action) {
+          coastalAudio.playClick();
+          action();
+        }
+      }
+      return;
+    }
+    const attraction = pickAttraction(ray);
+    if (attraction) {
+      activateAttraction(attraction);
       return;
     }
     const selected = areas.pick(ray);
-    if (selected) onOpen(selected);
+    if (selected) {
+      coastalAudio.playEnter("open");
+      onOpen(selected);
+    }
   }
   canvas.addEventListener("click", pickArea);
   canvas.addEventListener("pointermove", hoverArea);
@@ -284,7 +353,22 @@ export function startCoastalWorld(
   renderer.setAnimationLoop((ms: number) => {
     const dt = lastFrame ? Math.min(0.075, (ms - lastFrame) / 1000) : 0;
     lastFrame = ms;
-    if (paused || waitingIntro) return;
+    if (paused || waitingIntro) {
+      coastalAudio.updateFrame({
+        dt,
+        drivingActive: false,
+        paused,
+        speedMs: 0,
+        throttle: false,
+        airborne: false,
+        gravelIntensity: 0,
+        waterIntensity: 0,
+        mudIntensity: 0,
+        coastProximity: 0.75,
+        meadowAmount: 0.5,
+      });
+      return;
+    }
     if (!motion.matches) time.value = ms * 0.001;
     if (entering) {
       entryProgress = Math.min(1, entryProgress + dt / 1.0);
@@ -311,7 +395,13 @@ export function startCoastalWorld(
       return;
     }
     const lockDrive = waitingIntro || (entering && entryProgress < 0.72);
-    const { respawned, impact } = driver.update(dt, lockDrive ? idleInput : input);
+    const { respawned, impact, audio } = driver.update(dt, lockDrive ? idleInput : input);
+    coastalAudio.updateFrame({
+      dt,
+      drivingActive: !waitingIntro && (!entering || entryProgress >= 0.25),
+      paused: inspecting,
+      ...audio,
+    });
     if (impact > 0) dynamicMoved = true;
     if (impact > 1.2) {
       camShake = Math.max(camShake, Math.min(0.45, impact * 0.036));
@@ -335,11 +425,16 @@ export function startCoastalWorld(
       renderer.shadowMap.needsUpdate = true;
     }
     dynamicMoved = false;
-    const location = portfolioSites.find(site =>
+    lantern.update(dt, camera, motion.matches);
+    airfield.update(dt, motion.matches);
+    reefKeys.update(dt, driver.position.x, driver.position.z, audio.airborne);
+    const location = nearbyAttraction() ?? portfolioSites.find(site =>
       Math.hypot(driver.position.x - site.x, driver.position.z - site.z) <= 10
     )?.id ?? (Math.hypot(driver.position.x - mapStand.x, driver.position.z - mapStand.z) < 5 ? "map" : null);
     if (nearby !== location) {
+      canvas.style.cursor = "";
       nearby = location;
+      if (location) coastalAudio.playZonePing();
       onLocation(location);
     }
     if (location && areaPrompt?.current) {
@@ -353,13 +448,14 @@ export function startCoastalWorld(
     const nextSocial = socialsPlaza.step(time.value, driver.position.x, driver.position.z);
     if ((nextSocial?.id ?? null) !== (activeSocial?.id ?? null)) {
       activeSocial = nextSocial;
+      if (nextSocial) coastalAudio.playZonePing();
       onSocialChange?.(activeSocial);
     }
     renderer.render(scene,camera);
   });
 
   return {
-    ready, reset,
+    ready, reset, activateAttraction,
     enterWorld() {
       waitingIntro = false;
       entering = true;
@@ -393,6 +489,7 @@ export function startCoastalWorld(
     },
     dispose() {
       disposed = true;
+      coastalAudio.silenceDriving();
       renderer.setAnimationLoop(null);
       observer.disconnect();
       window.removeEventListener("keydown", keyboard);
@@ -409,6 +506,10 @@ export function startCoastalWorld(
       areaProps.dispose();
       areas.dispose();
       groves.dispose();
+      disposePitch();
+      lantern.dispose();
+      airfield.dispose();
+      reefKeys.dispose();
       terrainField.dispose();
       const geometries = new Set<THREE.BufferGeometry>();
       const materials = new Set<THREE.Material>();

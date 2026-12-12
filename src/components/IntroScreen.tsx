@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import gsap from "gsap";
+import { coastalAudio } from "../engine/coastalAudio.ts";
 import { createIntroBurst } from "../engine/introBurst.ts";
 import { createIntroTruckStage, type IntroTruckStageController } from "../engine/introTruckStage.ts";
 import { CUBE_PROJECTS, PRODUCTS } from "../portfolioData.ts";
@@ -73,6 +74,8 @@ export function IntroScreen({ status, progress, phase, onReveal, onPlay }: Intro
   const percent = ready ? 100 : progress;
   const hasAnimatedTabs = useRef(false);
   const [rightTab, setRightTab] = useState<"projects" | "work">("projects");
+  const [muted, setMuted] = useState(() => coastalAudio.isMuted());
+  useEffect(() => coastalAudio.subscribe(() => setMuted(coastalAudio.isMuted())), []);
 
   useEffect(() => {
     const el = truckCanvas.current;
@@ -282,9 +285,32 @@ export function IntroScreen({ status, progress, phase, onReveal, onPlay }: Intro
         <div className="intro-brand">
           <span className="intro-logo">PRN</span>
         </div>
-        <div className="intro-status-pill">
-          <span className={`intro-ready-dot ${ready && revealed ? "is-ready" : ""}`} aria-hidden="true" />
-          <span>{ready && revealed ? "WORLD READY" : "LOADING STAGE"}</span>
+        <div className="intro-topbar-actions">
+          <button
+            type="button"
+            className={`intro-sound-btn ${muted ? "is-muted" : ""}`}
+            onClick={() => coastalAudio.toggleMuted()}
+            aria-label={muted ? "Unmute sound" : "Mute sound"}
+            aria-pressed={!muted}
+            title={muted ? "Unmute sound (N)" : "Mute sound (N)"}
+          >
+            {muted ? (
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+                <path d="m22 9-6 6M16 9l6 6" />
+              </svg>
+            ) : (
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+                <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+              </svg>
+            )}
+            <span>{muted ? "MUTED" : "SOUND"}</span>
+          </button>
+          <div className="intro-status-pill">
+            <span className={`intro-ready-dot ${ready && revealed ? "is-ready" : ""}`} aria-hidden="true" />
+            <span>{ready && revealed ? "WORLD READY" : "LOADING STAGE"}</span>
+          </div>
         </div>
       </header>
 
@@ -379,7 +405,7 @@ export function IntroScreen({ status, progress, phase, onReveal, onPlay }: Intro
                 role="tab"
                 aria-selected={rightTab === "projects"}
                 className={`intro-tab ${rightTab === "projects" ? "is-active" : ""}`}
-                onClick={() => setRightTab("projects")}
+                onClick={() => { coastalAudio.playClick(); setRightTab("projects"); }}
               >
                 PROJECTS
               </button>
@@ -388,7 +414,7 @@ export function IntroScreen({ status, progress, phase, onReveal, onPlay }: Intro
                 role="tab"
                 aria-selected={rightTab === "work"}
                 className={`intro-tab ${rightTab === "work" ? "is-active" : ""}`}
-                onClick={() => setRightTab("work")}
+                onClick={() => { coastalAudio.playClick(); setRightTab("work"); }}
               >
                 WORK
               </button>

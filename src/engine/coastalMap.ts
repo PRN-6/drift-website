@@ -1,4 +1,5 @@
-import { bankDistance, coast, portfolioSites, SOCIAL_PLAZA, trailDistance } from "./coastalLayout.ts";
+import { bankDistance, coast, FIREFLY_LANTERN, FOOTBALL_PITCH, PAPER_AIRFIELD, portfolioSites, REEF_KEYS, SOCIAL_PLAZA, trailDistance } from "./coastalLayout.ts";
+import { drawPitchLines } from "./coastalFootball.ts";
 import { mapTrees } from "./coastalGroves.ts";
 import { spawn } from "./coastalDriver.ts";
 import { rallyAt, rallyLine } from "./coastalRally.ts";
@@ -6,7 +7,11 @@ import { rallyAt, rallyLine } from "./coastalRally.ts";
 export const destinations = [
   { id: "start", label: "Start", ...spawn },
   ...portfolioSites.map(site => ({ ...site, z: site.z + 3.85, heading: 2.46 })),
-  { id: "socials", label: "Socials", x: SOCIAL_PLAZA.x, z: SOCIAL_PLAZA.z + 3, heading: Math.PI },
+  { id: "socials", label: "Socials", x: SOCIAL_PLAZA.x, z: SOCIAL_PLAZA.z + 0.5, heading: Math.PI },
+  { id: "football", label: "Football pitch", x: FOOTBALL_PITCH.x + 5, z: FOOTBALL_PITCH.z - 6, heading: Math.atan2(-5, 6) },
+  { id: "fireflies", label: "Firefly Lantern", x: FIREFLY_LANTERN.x - 3.4, z: FIREFLY_LANTERN.z + 3.8, heading: Math.atan2(3.4, -3.8) },
+  { id: "reefkeys", label: "Reef Xylophone", x: REEF_KEYS.x - 10.1, z: REEF_KEYS.z, heading: Math.PI / 2 },
+  { id: "airfield", label: "Paper Airfield", x: PAPER_AIRFIELD.x - 3, z: PAPER_AIRFIELD.z + 3.9, heading: Math.atan2(3, -3.9) },
 ];
 export type Destination = typeof destinations[number];
 
@@ -64,6 +69,25 @@ export function islandAtlas() {
   ctx.lineWidth = 0.95;
   ctx.setLineDash([2.5, 1.8]);
   ctx.stroke();
+  const pitch = FOOTBALL_PITCH;
+  ctx.save();
+  ctx.translate(pitch.x, pitch.z);
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#946344";
+  ctx.fillRect(-pitch.width / 2 - 1, -pitch.length / 2 - 1, pitch.width + 2, pitch.length + 2);
+  ctx.strokeStyle = ctx.fillStyle = "#f4dfb8";
+  ctx.lineWidth = 0.65;
+  drawPitchLines(ctx);
+  ctx.beginPath();
+  ctx.arc(0, 0, 1.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = ctx.fillStyle = "#503a2a";
+  ctx.lineWidth = 0.35;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, 0.58, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
   for (const tree of mapTrees) {
     const radius = tree.scale * 1.85;
     ctx.fillStyle = "#88654288";

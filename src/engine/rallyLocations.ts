@@ -218,3 +218,62 @@ export function buildDriverPodium(stop: RallyStop) {
   }
   collider(0, -3.72, 12.3, 5.74);
 }
+
+export function buildControlsShrine(stop: RallyStop) {
+  const { box, cylinder, label, checks, collider } = stop;
+
+  // Rear stone courtyard parapet & high "CONTROLS" sanctuary marquee behind Himmel's statue & flower garden
+  box(0, 0.14, -7.65, 11.5, 0.28, 2.15, 0x454556, 0.08);
+  checks(0, 0.30, -6.58, 0.24, 46, 1);
+
+  for (const side of [-1, 1]) {
+    const px = side * 4.85;
+    box(px, 0.65, -7.35, 1.05, 1.3, 1.05, ink, 0.08);
+    cylinder(px, 2.55, -7.35, 0.3, 2.7, ivory, 0.34);
+    box(px, 3.92, -7.35, 0.85, 0.22, 0.85, gold, 0.05);
+
+    // Tall corner banner poles with Moonshadow blue & ivory flags framing the shrine
+    const fx = side * 5.65;
+    cylinder(fx, 2.95, -7.35, 0.068, 5.2, silver);
+    box(fx, 0.45, -7.35, 0.5, 0.9, 0.5, ink, 0.05);
+    box(fx - side * 0.9, 4.85, -7.35, 1.75, 1.05, 0.05, 0x4f9cf9, 0.02);
+    box(fx - side * 0.9, 4.42, -7.35, 1.75, 0.22, 0.06, ivory);
+  }
+
+  box(0, 4.34, -7.35, 10.6, 1.18, 0.44, ink, 0.09);
+  box(0, 5.01, -7.35, 10.8, 0.18, 0.54, gold, 0.06);
+  for (const side of [-1, 1]) {
+    checks(side * 4.18, 4.34, -7.11, 0.22, 8, 3);
+  }
+  label("CONTROLS", 0, 4.34, -7.1, 6.2, 0.96, "#23253a", "#fff2d6");
+
+  // Sculpted 3D mechanical keycap clusters on flanking forecourt pedestals (clear of Himmel's flower bed)
+  const keys = (cx: number, cz: number, mode: "wasd" | "action") => {
+    box(cx, 0.48, cz, 2.1, 0.96, 1.72, ink, 0.12);
+    box(cx, 0.99, cz, 2.18, 0.1, 1.8, gold, 0.04);
+    if (mode === "wasd") {
+      const cap = (ox: number, oz: number, txt: string, bg: string, fg = "#242232") => {
+        box(cx + ox, 1.24, cz + oz, 0.52, 0.38, 0.52, ivory, 0.07);
+        label(txt, cx + ox, 1.44, cz + oz, 0.44, 0.44, bg, fg, -Math.PI / 2);
+      };
+      cap(0, -0.32, "W", "#ffcf5c");
+      cap(-0.6, 0.3, "A", "#fff2d6");
+      cap(0, 0.3, "S", "#fff2d6");
+      cap(0.6, 0.3, "D", "#fff2d6");
+      label("DRIVE", cx, 0.52, cz + 0.875, 1.78, 0.56, "#23253a", "#ffcf5c");
+    } else {
+      box(cx, 1.24, cz + 0.3, 1.65, 0.36, 0.5, red, 0.07);
+      label("SPACE · DRIFT", cx, 1.43, cz + 0.3, 1.54, 0.42, "#fa412b", "#fff5dc", -Math.PI / 2);
+      box(cx - 0.42, 1.24, cz - 0.32, 0.72, 0.36, 0.5, teal, 0.07);
+      label("M", cx - 0.42, 1.43, cz - 0.32, 0.62, 0.42, "#0ea7a0", "#fff5dc", -Math.PI / 2);
+      box(cx + 0.42, 1.24, cz - 0.32, 0.72, 0.36, 0.5, gold, 0.07);
+      label("R", cx + 0.42, 1.43, cz - 0.32, 0.62, 0.42, "#ffb624", "#242232", -Math.PI / 2);
+      label("ACTIONS", cx, 0.52, cz + 0.875, 1.78, 0.56, "#23253a", "#7be0d8");
+    }
+    collider(cx, cz, 2.15, 1.78);
+  };
+  keys(-4.95, -4.1, "wasd");
+  keys(4.95, -4.1, "action");
+
+  collider(0, -7.65, 11.5, 2.2);
+}
