@@ -3,94 +3,6 @@ import { glass, gold, ink, ivory, red, silver, teal, tyre, type RallyStop } from
 
 const front = Math.PI / 2;
 
-// A short-wheelbase, wide-arch rally hatch with a light pod and a roof scoop.
-function serviceCar({ box, part, cylinder, label, rod }: RallyStop) {
-  const z = -1.58;
-  box(0, 0.28, z, 5.6, 0.26, 2.42, ink, 0.09);
-  box(0, 0.46, z, 4.5, 0.18, 1.45, red);
-  box(0, 1.13, z, 5.05, 0.9, 2.05, ivory, 0.18);
-  box(0, 0.87, z, 5.12, 0.24, 2.1, red, 0.07);
-  box(0, 0.71, z, 5.16, 0.12, 2.12, ink, 0.045);
-  const cabin = new THREE.BoxGeometry(3.6, 0.91, 1.96);
-  const points = cabin.getAttribute("position");
-  for (let i = 0; i < points.count; i++) {
-    if (points.getY(i) > 0) {
-      points.setX(i, points.getX(i) * 0.65 - 0.19);
-      points.setZ(i, points.getZ(i) * 0.83);
-    }
-  }
-  cabin.computeVertexNormals();
-  part(cabin, glass, -0.38, 1.93, z);
-  box(-0.57, 2.4, z, 2.47, 0.14, 1.76, red, 0.065);
-  box(-0.25, 2.53, z, 0.65, 0.17, 0.78, ivory, 0.065);
-  box(0.08, 2.52, z, 0.04, 0.1, 0.6, ink);
-  box(-2.12, 2.36, z, 0.43, 0.12, 2.28, ink, 0.04);
-  for (const side of [-1, 1]) {
-    const edge = z + side;
-    rod([-2.2, 1.52, edge], [-1.73, 2.4, z + side * 0.83], 0.075, ivory);
-    rod([1.43, 1.52, edge], [0.58, 2.4, z + side * 0.83], 0.08, ivory);
-    rod([-0.65, 1.52, edge], [-0.65, 2.4, z + side * 0.83], 0.075, ink);
-    rod([-1.84, 2, z + side * 0.76], [-2.12, 2.34, z + side * 0.76], 0.06, ink);
-    box(0.85, 1.71, z + side * 1.09, 0.31, 0.18, 0.29, red, 0.07);
-    for (const x of [-1.64, 1.64]) {
-      box(x, 1.26, edge, 1.4, 0.38, 0.34, red, 0.14);
-      for (const [r, d, c] of [[0.535, 1.08, tyre], [0.365, 1.27, ivory], [0.29, 1.29, ink], [0.12, 1.315, silver]]) {
-        cylinder(x, 0.93, z + side * d, r, r > 0.5 ? 0.37 : 0.055, c, r, front);
-      }
-      for (let i = 0; i < 8; i++) {
-        const a = i * Math.PI / 4;
-        rod([x, 0.93, z + side * 1.323], [x + 0.32 * Math.cos(a), 0.93 + 0.32 * Math.sin(a), z + side * 1.323], 0.037, ivory);
-      }
-    }
-    box(2.5, 1.29, z + 0.72 * side, 0.1, 0.27, 0.44, gold, 0.045);
-    box(1.88, 1.59, z + 0.27 * side, 1.03, 0.035, 0.22, red);
-  }
-  label("28", 0, 1.24, z + 1.038, 0.86, 0.62, "#fff4dc", "#222334");
-  box(2.53, 1.11, z, 0.09, 0.38, 1.13, ink);
-  for (let i = 0; i < 4; i++) {
-    const p = z - 0.51 + 0.34 * i;
-    rod([2.32, 1.53, p], [2.32, 1.8, p], 0.17, ink);
-    rod([2.32, 1.72, p], [2.52, 1.72, p], 0.145, ivory);
-  }
-}
-
-export function buildServicePark(stop: RallyStop) {
-  const { box, part, label, checks, rod, collider, tyres } = stop;
-  box(0, 0, -3.4, 12.3, 0.14, 7.75, 0x454556, 0.07);
-  for (const s of [-1, 1]) {
-    box(3.17 * s, 0.076, -3.4, 0.085, 0.012, 7.6, ivory);
-    box(5.85 * s, 0.08, -3.4, 0.21, 0.018, 7.6, red);
-    for (const z of [-6.7, -2.53]) {
-      box(s * 5.33, 2.05, z, 0.16, 4.08, 0.16, silver);
-      box(s * 5.33, 0.42, z, 0.37, 0.8, 0.37, ink, 0.045);
-      rod([s * 5.33, 2.81, z], [s * 4.08, 3.91, z], 0.065, ivory);
-    }
-    checks(s * 4.38, 3.82, -2.205, 0.27, 8, 3);
-  }
-  box(0, 2.02, -6.78, 10.6, 3.94, 0.13, 0x762e3b);
-  box(0, 3.82, -2.3, 11.4, 0.9, 0.14, red, 0.055);
-  label("WORK", 0, 3.82, -2.22, 4.1, 0.87, "#d62e22");
-  for (const s of [-1, 1]) {
-    const roof = new THREE.CylinderGeometry(0.23, 3.95, 1.52, 4, 1, false, Math.PI / 4);
-    part(roof.scale(1.02, 1, 0.86), red, s * 2.85, 5.02, -4.61);
-    box(s * 2.85, 5.81, -4.61, 0.46, 0.14, 0.4, ivory, 0.05);
-    box(s * 5.62, 3.83, -4.6, 0.13, 0.87, 4.78, 0xbe302b);
-    box(s * 2.71, 3.31, -2.57, 3.5, 0.1, 0.14, 0xffdc86);
-    box(s * 3.95, 1.04, -4.38, 1.88, 1.91, 1.23, red, 0.09);
-    box(s * 3.95, 2.04, -4.38, 2, 0.13, 1.28, ink);
-    for (let j = 0; j < 5; j++) {
-      box(s * 3.95, 0.41 + j * 0.32, -3.73, 1.68, 0.26, 0.08, 0xa6292a);
-      box(s * 3.95, 0.5 + j * 0.32, -3.68, 1.27, 0.055, 0.05, silver);
-    }
-  }
-  tyres(-4.46, -1.15, 4, 0.1);
-  tyres(-3.65, -0.36, 2, 0.1);
-  tyres(4.05, -1, 3, 0.1);
-  serviceCar(stop);
-  collider(0, -4.61, 11.1, 4.56);
-  collider(0, -1.35, 5.66, 2.88);
-}
-
 export function buildRadioTrailer(stop: RallyStop) {
   const { box, cylinder, label, rod, part, collider, checks } = stop;
   box(0.25, 0.79, -4.08, 9.45, 0.32, 3.82, ink, 0.12);
@@ -220,32 +132,7 @@ export function buildDriverPodium(stop: RallyStop) {
 }
 
 export function buildControlsShrine(stop: RallyStop) {
-  const { box, cylinder, label, checks, collider } = stop;
-
-  // Rear stone courtyard parapet & high "CONTROLS" sanctuary marquee behind Himmel's statue & flower garden
-  box(0, 0.14, -7.65, 11.5, 0.28, 2.15, 0x454556, 0.08);
-  checks(0, 0.30, -6.58, 0.24, 46, 1);
-
-  for (const side of [-1, 1]) {
-    const px = side * 4.85;
-    box(px, 0.65, -7.35, 1.05, 1.3, 1.05, ink, 0.08);
-    cylinder(px, 2.55, -7.35, 0.3, 2.7, ivory, 0.34);
-    box(px, 3.92, -7.35, 0.85, 0.22, 0.85, gold, 0.05);
-
-    // Tall corner banner poles with Moonshadow blue & ivory flags framing the shrine
-    const fx = side * 5.65;
-    cylinder(fx, 2.95, -7.35, 0.068, 5.2, silver);
-    box(fx, 0.45, -7.35, 0.5, 0.9, 0.5, ink, 0.05);
-    box(fx - side * 0.9, 4.85, -7.35, 1.75, 1.05, 0.05, 0x4f9cf9, 0.02);
-    box(fx - side * 0.9, 4.42, -7.35, 1.75, 0.22, 0.06, ivory);
-  }
-
-  box(0, 4.34, -7.35, 10.6, 1.18, 0.44, ink, 0.09);
-  box(0, 5.01, -7.35, 10.8, 0.18, 0.54, gold, 0.06);
-  for (const side of [-1, 1]) {
-    checks(side * 4.18, 4.34, -7.11, 0.22, 8, 3);
-  }
-  label("CONTROLS", 0, 4.34, -7.1, 6.2, 0.96, "#23253a", "#fff2d6");
+  const { box, label, collider } = stop;
 
   // Sculpted 3D mechanical keycap clusters on flanking forecourt pedestals (clear of Himmel's flower bed)
   const keys = (cx: number, cz: number, mode: "wasd" | "action") => {
@@ -274,6 +161,4 @@ export function buildControlsShrine(stop: RallyStop) {
   };
   keys(-4.95, -4.1, "wasd");
   keys(4.95, -4.1, "action");
-
-  collider(0, -7.65, 11.5, 2.2);
 }

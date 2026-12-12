@@ -92,8 +92,7 @@ export function controlsBedDepth(x: number, z: number) {
   const edge = 10.1 - Math.hypot(u, (v + 0.3) * 1.03) + 0.24 * Math.sin(u * 1.1 + v * 0.65);
   const driveway = Math.max(Math.abs(u + Math.sin(v * 0.38)) - 1.65, -1.65 - v);
   const keys = Math.max(Math.abs(Math.abs(u) - 4.95) - 1.3, Math.abs(v + 4.1) - 1.1);
-  const arch = Math.max(Math.abs(u) - 5.98, v + 6.37);
-  return Math.min(edge, driveway, keys, arch, Math.hypot(u, v + 4.05) - 1.0);
+  return Math.min(edge, driveway, keys, Math.hypot(u, v + 4.05) - 1.0);
 }
 
 function portfolioDistance(x: number, z: number) {

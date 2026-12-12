@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { startCoastalWorld, type NearbyLocation } from "./engine/startCoastalWorld.ts";
 import { coastalAudio } from "./engine/coastalAudio.ts";
 import type { CoastalSocialActive } from "./engine/coastalSocialsPlaza.ts";
+import { WORKSHOP_EXHIBITS, type WorkshopExhibit } from "./portfolioData.ts";
 
 import { IslandPanel, type IslandView } from "./components/IslandPanel.tsx";
 import { IntroScreen } from "./components/IntroScreen.tsx";
@@ -21,6 +22,12 @@ export function App() {
   const [view, setView] = useState<IslandView | null>(null);
   const [nearby, setNearby] = useState<NearbyLocation | null>(null);
   const [firefliesReleased, setFirefliesReleased] = useState(0);
+  const [exhibitHud, setExhibitHud] = useState<{ item: WorkshopExhibit; index: number; total: number }>(() => ({
+    item: WORKSHOP_EXHIBITS[0],
+    index: 0,
+    total: WORKSHOP_EXHIBITS.length,
+  }));
+  const [copiedCli, setCopiedCli] = useState(false);
   const [activeSocial, setActiveSocial] = useState<CoastalSocialActive | null>(null);
   const activateNearby = useCallback(() => {
     if (nearby === "airfield" || nearby === "fireflies" || nearby === "reefkeys" || nearby === "football") {
@@ -79,6 +86,9 @@ export function App() {
         const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView, areaPrompt, {
           waitForIntro: true,
           onFireflyRelease: setFirefliesReleased,
+          onExhibitChange(item, index, total) {
+            setExhibitHud({ item, index, total });
+          },
           onProgress(done, total) {
             // Include the final scene setup step. Nested GLTF requests can grow the total.
             if (world.current === coast) setProgress(prev => Math.max(prev, Math.floor(100 * done / (total + 1))));
@@ -106,6 +116,11 @@ export function App() {
   }, []);
   useLayoutEffect(() => {
     world.current?.setView(view);
+    if (view === "work" || view === "projects") {
+      const current = world.current?.workshopInfo();
+      if (current) setExhibitHud(current);
+      setCopiedCli(false);
+    }
     if (!view && introState === "done" && world.current) canvas.current?.focus({ preventScroll: true });
   }, [view]);
   useEffect(() => {
@@ -166,15 +181,59 @@ export function App() {
     ?? (nearby === "map" ? "Map" : nearby ?? activeSocial?.platform ?? "");
   const promptSub = !nearby && activeSocial ? activeSocial.handle : null;
 
+  const isShowcaseView = view === "projects" || view === "work";
+
   return (
-    <main className={view === "projects" ? "coast viewing-projects" : view === "controls" ? "coast viewing-controls" : "coast"}>
+    <main className={isShowcaseView ? "coast viewing-projects" : view === "controls" ? "coast viewing-controls" : "coast"}>
       <canvas ref={canvas} tabIndex={0} aria-label="Coastal drive. Use WASD or arrow keys to drive, Space to drift and R to respawn. M opens the island map. E opens a nearby area. N toggles sound. Scroll or pinch to zoom." />
       <div className="coast-edge-blur" aria-hidden="true" />
       {status === "ready" && entered && <>
-        {view === "projects" ?
-          <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label="Leave Projects" onClick={() => { coastalAudio.playClick(); setView(null); }}>×</button> :
+        {isShowcaseView ? (
+          <>
+            <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label={view === "work" ? "Leave Work" : "Leave Projects"} onClick={() => { coastalAudio.playClick(); setView(null); }}>×</button>
+            <div className="projects-hud-bar" role="region" aria-label={view === "work" ? "Flagship product controls" : "Active project showcase controls"}>
+              <div className="projects-hud-meta">
+                <span className="projects-hud-count">
+                  {String(exhibitHud.index + 1).padStart(2, "0")} / {String(exhibitHud.total).padStart(2, "0")}
+                </span>
+                <strong>{exhibitHud.item.title}</strong>
+                <span className="projects-hud-tags">{exhibitHud.item.tags.slice(0, 3).join(" · ")}</span>
+              </div>
+              <div className="projects-hud-actions">
+                <button type="button" aria-label="Previous project" onClick={() => { setCopiedCli(false); world.current?.navigateWorkshop(-1); }}>◀</button>
+                <button type="button" aria-label="Next project" onClick={() => { setCopiedCli(false); world.current?.navigateWorkshop(1); }}>▶</button>
+                {exhibitHud.item.command && (
+                  <button
+                    type="button"
+                    className="projects-hud-cli"
+                    title={exhibitHud.item.command}
+                    onClick={() => {
+                      coastalAudio.playClick();
+                      navigator.clipboard?.writeText(exhibitHud.item.command!).catch(() => {});
+                      setCopiedCli(true);
+                      window.setTimeout(() => setCopiedCli(false), 1600);
+                    }}
+                  >
+                    {copiedCli ? "COPIED ✓" : "COPY CLI"}
+                  </button>
+                )}
+                {exhibitHud.item.github && (
+                  <a href={exhibitHud.item.github} target="_blank" rel="noopener noreferrer">
+                    REPO ↗
+                  </a>
+                )}
+                {exhibitHud.item.demo && (
+                  <a className="is-primary" href={exhibitHud.item.demo} target="_blank" rel="noopener noreferrer">
+                    LIVE ↗
+                  </a>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
           !view && <button className="map-trigger" type="button" title="Island map (M)" aria-label="Open island map"
-            onClick={() => { coastalAudio.playClick(); setView("map"); }}><img src="/folio-env/map.svg" alt="" /><span>Map</span><kbd>M</kbd></button>}
+            onClick={() => { coastalAudio.playClick(); setView("map"); }}><img src="/folio-env/map.svg" alt="" /><span>Map</span><kbd>M</kbd></button>
+        )}
         {promptVisible && (
           <button
             type="button"
@@ -196,7 +255,7 @@ export function App() {
           </button>
         )}
         {nearby === "fireflies" && !view && <output className="sr-only" aria-live="polite">Fireflies released: {firefliesReleased}</output>}
-        {view && view !== "projects" && world.current && <IslandPanel key={view} view={view} player={world.current.player()}
+        {view && !isShowcaseView && world.current && <IslandPanel key={view} view={view} player={world.current.player()}
           close={() => setView(null)} travel={site => { world.current?.travel(site); setView(null); }} />}
       </>}
       {status === "ready" && entered && !view && <div className="coast-driving"><DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} /></div>}

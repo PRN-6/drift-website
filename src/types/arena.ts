@@ -90,8 +90,6 @@ export interface DynamicLetterBody {
 }
 
 export type WorkProductId = "web66" | "privacy68" | "code68";
-export type ProjectCubeId = "web66" | "privacy68" | "code68" | "driftfolio";
-export type ContactChannelId = "email" | "github" | "linkedin" | "x";
 export type SocialId = "github" | "linkedin" | "leetcode" | "hackerrank" | "x" | "email";
 
 export interface RampDef {

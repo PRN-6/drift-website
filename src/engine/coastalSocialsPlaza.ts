@@ -38,9 +38,9 @@ interface SocialPlazaEntry {
 const SOCIAL_ENTRIES: SocialPlazaEntry[] = [
   { id: "github", platform: "GITHUB", handle: "@PRN-6", href: "https://github.com/PRN-6", phiDeg: 165, meshKey: "socialGithub" },
   { id: "linkedin", platform: "LINKEDIN", handle: "prinson-nazareth", href: "https://www.linkedin.com/in/prinson-nazareth/", phiDeg: 135, meshKey: "socialLinkedin" },
-  { id: "leetcode", platform: "LEETCODE", handle: "yfopwwimmb", href: "https://leetcode.com/u/yfopwwimmb/", phiDeg: 105 },
+  { id: "leetcode", platform: "LEETCODE", handle: "YFOPWWiMMB", href: "https://leetcode.com/u/YFOPWWiMMB/", phiDeg: 105 },
   { id: "hackerrank", platform: "HACKERRANK", handle: "prinsonroyal2", href: "https://www.hackerrank.com/profile/prinsonroyal2", phiDeg: 75 },
-  { id: "x", platform: "X / TWITTER", handle: "@leozodiac66", href: "https://x.com/leozodiac66", phiDeg: 45, meshKey: "socialX" },
+  { id: "x", platform: "X / TWITTER", handle: "@LeoZodiac66", href: "https://x.com/LeoZodiac66", phiDeg: 45, meshKey: "socialX" },
   { id: "email", platform: "EMAIL", handle: "prinsonroyal1@gmail.com", href: "mailto:prinsonroyal1@gmail.com", phiDeg: 15, meshKey: "socialMail" },
 ];
 

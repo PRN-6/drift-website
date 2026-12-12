@@ -18,6 +18,7 @@ import { groundHeight, HERO_GARDEN, mapStand, portfolioSites, type PortfolioId }
 import { rallyFeatureAt } from "./coastalRally.ts";
 import type { Destination } from "./coastalMap.ts";
 import type { InputState } from "../types/arena.ts";
+import type { WorkshopExhibit } from "../portfolioData.ts";
 
 const bindings: Record<string, keyof InputState> = {
   KeyW: "forward", ArrowUp: "forward", KeyS: "backward", ArrowDown: "backward",
@@ -33,7 +34,12 @@ export function startCoastalWorld(
   onLocation: (location: NearbyLocation | null) => void,
   onOpen: (location: PortfolioId | "map") => void,
   areaPrompt?: { current: HTMLButtonElement | null },
-  options?: { waitForIntro?: boolean; onProgress?: (done: number, total: number) => void; onFireflyRelease?: (count: number) => void }
+  options?: {
+    waitForIntro?: boolean;
+    onProgress?: (done: number, total: number) => void;
+    onFireflyRelease?: (count: number) => void;
+    onExhibitChange?: (item: WorkshopExhibit, index: number, total: number) => void;
+  }
 ) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
@@ -90,7 +96,17 @@ export function startCoastalWorld(
   const heroGarden = createCoastalHeroGarden(scene, groves.obstacles, time);
   const areaProps = createCoastalAreaProps(scene);
   const areas = createPortfolioAreas(scene, groves.obstacles, manager, [{ object: heroGarden.statue, id: "controls" }]);
-  const workshop = areas.workshop;
+  const { workshop, workBay } = areas;
+  let activeBay = workshop;
+  const notifyExhibit = (item: WorkshopExhibit, index: number, total: number) => {
+    options?.onExhibitChange?.(item, index, total);
+  };
+  const unsubWorkshop = options?.onExhibitChange ? workshop.subscribe((item, index, total) => {
+    if (activeBay === workshop) notifyExhibit(item, index, total);
+  }) : null;
+  const unsubWorkBay = options?.onExhibitChange ? workBay.subscribe((item, index, total) => {
+    if (activeBay === workBay) notifyExhibit(item, index, total);
+  }) : null;
   const closeUp = new THREE.PerspectiveCamera(26, 1, 0.1, 180);
   const focus = new THREE.Vector3();
   const projected = new THREE.Vector3();
@@ -120,10 +136,10 @@ export function startCoastalWorld(
   function renderWorkshop() {
     const t = transition * transition * (3 - 2 * transition);
     const aspect = camera.right / camera.top;
-    const distance = workshop.eye.distanceTo(workshop.target);
+    const distance = activeBay.eye.distanceTo(activeBay.target);
     const height = Math.max(6.4, 12.6 / aspect);
-    focus.lerpVectors(controls.target, workshop.target, t);
-    closeUp.position.lerpVectors(camera.position, workshop.eye, t);
+    focus.lerpVectors(controls.target, activeBay.target, t);
+    closeUp.position.lerpVectors(camera.position, activeBay.eye, t);
     closeUp.lookAt(focus);
     closeUp.aspect = aspect;
     closeUp.fov = THREE.MathUtils.radToDeg(2 * Math.atan(height / (2 * distance)));
@@ -136,7 +152,7 @@ export function startCoastalWorld(
     }
     closeUp.projectionMatrixInverse.copy(projection).invert();
     (scene.background as THREE.Color).lerpColors(sea, sky, t);
-    // A truck parked at the garage door can obscure the bottom row of controls.
+    // A truck parked at the bay door can obscure the bottom row of controls.
     driver.setVisible(t < 0.72);
     renderer.render(scene, closeUp);
   }
@@ -285,7 +301,7 @@ export function startCoastalWorld(
       if (bindings[event.code] && event.code !== "Space") {
         event.preventDefault();
         coastalAudio.playClick();
-        workshop.navigate(["KeyA", "KeyW", "ArrowUp", "ArrowLeft"].includes(event.code) ? -1 : 1);
+        activeBay.navigate(["KeyA", "KeyW", "ArrowUp", "ArrowLeft"].includes(event.code) ? -1 : 1);
       }
       return;
     }
@@ -343,7 +359,7 @@ export function startCoastalWorld(
     return hit ? id : null;
   }
   function hoverArea(event: MouseEvent) {
-    if (inspecting && transition === 1) canvas.style.cursor = workshop.pick(pointerRay(event)) ? "pointer" : "";
+    if (inspecting && transition === 1) canvas.style.cursor = activeBay.pick(pointerRay(event)) ? "pointer" : "";
     else if (!paused && !controlsOpen && !transition) {
       const ray = pointerRay(event);
       canvas.style.cursor = pickAttraction(ray) || socialsPlaza.pick(ray) || areas.pick(ray) ? "pointer" : "";
@@ -355,7 +371,7 @@ export function startCoastalWorld(
     const ray = pointerRay(event);
     if (inspecting || transition > 0) {
       if (inspecting && transition === 1) {
-        const action = workshop.pick(ray);
+        const action = activeBay.pick(ray);
         if (action) {
           coastalAudio.playClick();
           action();
@@ -554,6 +570,8 @@ export function startCoastalWorld(
 
   return {
     ready, reset, activateAttraction,
+    workshopInfo: () => activeBay.getCurrent(),
+    navigateWorkshop: (dir: number) => { coastalAudio.playClick(); activeBay.navigate(dir); },
     enterWorld() {
       waitingIntro = false;
       entering = true;
@@ -563,7 +581,9 @@ export function startCoastalWorld(
       follow(1);
     },
     setView(view: PortfolioId | "map" | null) {
-      inspecting = view === "projects";
+      inspecting = view === "projects" || view === "work";
+      if (view === "work") activeBay = workBay;
+      else if (view === "projects") activeBay = workshop;
       const nextControls = view === "controls";
       if (nextControls && !controlsOpen) {
         preControlsZoom = camera.zoom;
@@ -592,6 +612,8 @@ export function startCoastalWorld(
     },
     dispose() {
       disposed = true;
+      unsubWorkshop?.();
+      unsubWorkBay?.();
       coastalAudio.silenceDriving();
       renderer.setAnimationLoop(null);
       observer.disconnect();

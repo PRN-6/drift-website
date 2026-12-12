@@ -3,9 +3,9 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { ObstacleOBB } from "../types/arena.ts";
 import { groundHeight, mapStand, type PortfolioId } from "./coastalLayout.ts";
 import { islandAtlas } from "./coastalMap.ts";
-import { createProjectWorkshop } from "./projectWorkshop.ts";
+import { createProjectWorkshop, createWorkShowcase } from "./projectWorkshop.ts";
 import { createStop } from "./rallyScenery.ts";
-import { buildControlsShrine, buildDriverPodium, buildRadioTrailer, buildServicePark } from "./rallyLocations.ts";
+import { buildControlsShrine, buildDriverPodium, buildRadioTrailer } from "./rallyLocations.ts";
 
 export function createPortfolioAreas(
   scene: THREE.Scene,
@@ -16,9 +16,10 @@ export function createPortfolioAreas(
   const targets = new Map<THREE.Object3D, PortfolioId | "map">();
   for (const extra of extras ?? []) targets.set(extra.object, extra.id);
   const workshop = createProjectWorkshop(scene, obstacles, manager);
+  const workBay = createWorkShowcase(scene, obstacles, manager);
   targets.set(workshop.root, "projects");
+  targets.set(workBay.root, "work");
   const stops = [
-    { id: "work", build: buildServicePark, yaw: -0.04 },
     { id: "contact", build: buildRadioTrailer, yaw: 0.08 },
     { id: "about", build: buildDriverPodium, yaw: 0.43 },
     { id: "controls", build: buildControlsShrine, yaw: 0.18 },
@@ -75,6 +76,7 @@ export function createPortfolioAreas(
   return {
     ready,
     workshop,
+    workBay,
     pick(ray: THREE.Raycaster) {
       for (const hit of ray.intersectObjects([...targets.keys()], true)) {
         let node: THREE.Object3D | null = hit.object;
@@ -87,6 +89,7 @@ export function createPortfolioAreas(
     dispose() {
       disposed = true;
       workshop.dispose();
+      workBay.dispose();
       models.forEach(model => model.dispose());
       for (const texture of textures) texture.dispose();
       paint.dispose();
