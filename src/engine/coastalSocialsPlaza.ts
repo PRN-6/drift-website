@@ -14,17 +14,23 @@ export interface CoastalSocialActive {
   platform: string;
   handle: string;
   href: string;
+  anchor: { x: number; y: number; z: number };
 }
 
 export interface CoastalSocialsController {
   group: THREE.Group;
   ready: Promise<void>;
   sites: Array<{ id: SocialId; padX: number; padZ: number; plinthX: number; plinthZ: number; href: string }>;
+  pick: (ray: THREE.Raycaster) => CoastalSocialActive | null;
   step: (timeSec: number, carX: number, carZ: number) => CoastalSocialActive | null;
   dispose: () => void;
 }
 
-interface SocialPlazaEntry extends CoastalSocialActive {
+interface SocialPlazaEntry {
+  id: SocialId;
+  platform: string;
+  handle: string;
+  href: string;
   phiDeg: number;
   meshKey?: string;
 }
@@ -183,6 +189,8 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
     spinYaw: number;
     activeBlend: number;
     sculptBaseY: number;
+    pedMesh?: THREE.Mesh;
+    activeInfo: CoastalSocialActive;
   }> = [];
 
   for (const entry of SOCIAL_ENTRIES) {
@@ -231,6 +239,13 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
       spinYaw: faceYaw + items.length * 0.55,
       activeBlend: 0,
       sculptBaseY,
+      activeInfo: {
+        id: entry.id,
+        platform: entry.platform,
+        handle: entry.handle,
+        href: entry.href,
+        anchor: { x: px, y: sculptBaseY + 1.55, z: pz },
+      },
     });
   }
 
@@ -274,6 +289,7 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
           pedMesh.rotation.y = it.baseYaw;
           pedMesh.name = `SocialPedestal_${it.entry.id}`;
           group.add(pedMesh);
+          it.pedMesh = pedMesh;
           obstacles.push({ x: it.plinthX, z: it.plinthZ, heading: it.baseYaw, hx: 0.86, hz: 0.86 });
         }
 
@@ -377,13 +393,21 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
       plinthZ: it.plinthZ,
       href: it.entry.href,
     })),
+    pick(ray: THREE.Raycaster): CoastalSocialActive | null {
+      for (const it of items) {
+        const targets: THREE.Object3D[] = [it.holder, it.padGroup];
+        if (it.pedMesh) targets.push(it.pedMesh);
+        if (ray.intersectObjects(targets, true).length > 0) return it.activeInfo;
+      }
+      return null;
+    },
     step(timeSec: number, carX: number, carZ: number): CoastalSocialActive | null {
       const dt = prevTimeSec < 0 ? 0.016 : Math.min(0.08, Math.max(0, timeSec - prevTimeSec));
       prevTimeSec = timeSec;
       const damp = 1 - Math.exp(-10 * dt);
 
       let best: typeof items[number] | null = null;
-      let bestDistSq = 2.25 * 2.25;
+      let bestDistSq = 2.8 * 2.8;
 
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
@@ -425,12 +449,7 @@ export function createCoastalSocialsPlaza(scene: THREE.Scene, obstacles: Obstacl
       if (best) {
         if (lastActiveId !== best.entry.id) {
           lastActiveId = best.entry.id;
-          lastResult = {
-            id: best.entry.id,
-            platform: best.entry.platform,
-            handle: best.entry.handle,
-            href: best.entry.href,
-          };
+          lastResult = best.activeInfo;
         }
         return lastResult;
       }

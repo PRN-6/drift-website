@@ -64,6 +64,7 @@ export function createReefKeys(scene: THREE.Scene, obstacles: ObstacleOBB[], rin
     return { bar, mat, halfLength: length / 2, pulse: 0 };
   });
   let last = -1, prevX = Infinity, prevZ = Infinity;
+  let sweepStep = -1, sweepTimer = 0;
   function contact(x: number, z: number) {
     const index = Math.floor(x / spacing + 4);
     const key = bars[index];
@@ -75,7 +76,33 @@ export function createReefKeys(scene: THREE.Scene, obstacles: ObstacleOBB[], rin
     last = current;
   }
   return {
+    anchor: new THREE.Vector3(root.position.x, root.position.y + 2.95, root.position.z - 4.25),
+    inRange(x: number, z: number) {
+      return Math.hypot(x - root.position.x, z - root.position.z) <= 14.5;
+    },
+    hit(ray: THREE.Raycaster) {
+      return ray.intersectObject(root, true).length > 0;
+    },
+    playSweep() {
+      sweepStep = 0;
+      sweepTimer = 0;
+      bars[0].pulse = 1;
+      ring(frequencies[0]);
+    },
     update(dt: number, wx: number, wz: number, airborne: boolean) {
+      if (sweepStep >= 0) {
+        sweepTimer += dt;
+        const stepDur = 0.085;
+        while (sweepTimer >= stepDur && sweepStep < bars.length - 1) {
+          sweepTimer -= stepDur;
+          sweepStep++;
+          bars[sweepStep].pulse = 1;
+          ring(frequencies[sweepStep]);
+        }
+        if (sweepStep >= bars.length - 1 && sweepTimer >= stepDur) {
+          sweepStep = -1;
+        }
+      }
       const x = wx - root.position.x, z = wz - root.position.z;
       if (!airborne && Math.abs(x) < 12 && Math.abs(z) < 7) {
         // Sample short sweeps so a fast truck plays the intermediate keys in order.

@@ -21,14 +21,18 @@ export function App() {
   const [view, setView] = useState<IslandView | null>(null);
   const [nearby, setNearby] = useState<NearbyLocation | null>(null);
   const [firefliesReleased, setFirefliesReleased] = useState(0);
+  const [activeSocial, setActiveSocial] = useState<CoastalSocialActive | null>(null);
   const activateNearby = useCallback(() => {
-    if (nearby === "airfield" || nearby === "fireflies") world.current?.activateAttraction(nearby);
-    else if (nearby) {
+    if (nearby === "airfield" || nearby === "fireflies" || nearby === "reefkeys" || nearby === "football") {
+      world.current?.activateAttraction(nearby);
+    } else if (nearby) {
       coastalAudio.playEnter("open");
       setView(nearby);
+    } else if (activeSocial) {
+      coastalAudio.playEnter("open");
+      window.open(activeSocial.href, "_blank", "noopener,noreferrer");
     }
-  }, [nearby]);
-  const [activeSocial, setActiveSocial] = useState<CoastalSocialActive | null>(null);
+  }, [activeSocial, nearby]);
   const [activeKeys, setActiveKeys] = useState<InputState>({
     forward: false, backward: false, left: false, right: false, handbrake: false,
   });
@@ -141,7 +145,7 @@ export function App() {
         event.preventDefault();
         coastalAudio.playClick();
         setView(view === "map" ? null : "map");
-      } else if (!view && nearby && (event.code === "KeyE" ||
+      } else if (!view && (nearby || activeSocial) && (event.code === "KeyE" ||
         (event.code === "Enter" && !(event.target instanceof Element && event.target.closest("button, a"))))) {
         event.preventDefault();
         activateNearby();
@@ -149,30 +153,41 @@ export function App() {
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [activateNearby, handlePlay, introState, nearby, revealed, status, view]);
+  }, [activateNearby, activeSocial, handlePlay, introState, nearby, revealed, status, view]);
 
   const entered = introState === "done";
-  const nearbyAction = nearby === "fireflies" ? "Release a firefly" : nearby === "airfield" ? "Launch a plane" : null;
+  const nearbyAction = nearby === "fireflies" ? "Release a firefly"
+    : nearby === "airfield" ? "Launch a plane"
+    : nearby === "reefkeys" ? "Play melody"
+    : nearby === "football" ? "Reset ball"
+    : null;
+  const promptVisible = Boolean(!view && (nearby || activeSocial));
+  const promptTitle = nearbyAction
+    ?? (nearby === "map" ? "Map" : nearby ?? activeSocial?.platform ?? "");
+  const promptSub = !nearby && activeSocial ? activeSocial.handle : null;
 
   return (
-    <main className={view === "projects" ? "coast viewing-projects" : "coast"}>
+    <main className={view === "projects" ? "coast viewing-projects" : view === "controls" ? "coast viewing-controls" : "coast"}>
       <canvas ref={canvas} tabIndex={0} aria-label="Coastal drive. Use WASD or arrow keys to drive, Space to drift and R to respawn. M opens the island map. E opens a nearby area. N toggles sound. Scroll or pinch to zoom." />
       <div className="coast-edge-blur" aria-hidden="true" />
       {status === "ready" && entered && <>
         {view === "projects" ?
           <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label="Leave Projects" onClick={() => { coastalAudio.playClick(); setView(null); }}>×</button> :
-          <button className="map-trigger" type="button" title="Island map (M)" aria-label="Open island map"
+          !view && <button className="map-trigger" type="button" title="Island map (M)" aria-label="Open island map"
             onClick={() => { coastalAudio.playClick(); setView("map"); }}><img src="/folio-env/map.svg" alt="" /><span>Map</span><kbd>M</kbd></button>}
-        {nearby && !view && (
+        {promptVisible && (
           <button
             type="button"
             ref={areaPrompt}
             className="area-prompt"
-            aria-label={`${nearbyAction ?? `Open ${nearby === "map" ? "Island map" : nearby}`} (Enter)`}
+            aria-label={`${nearbyAction ?? (promptSub ? `Open ${promptTitle} (${promptSub})` : `Open ${nearby === "map" ? "Island map" : promptTitle}`)} (Enter)`}
             title={`${nearbyAction ?? "Open"} (E or Enter)`}
             onClick={activateNearby}
           >
-            <span className="area-prompt-label">{nearbyAction ?? (nearby === "map" ? "Map" : nearby)}</span>
+            <span className="area-prompt-body">
+              <span className="area-prompt-label">{promptTitle}</span>
+              {promptSub && <span className="area-prompt-sub">{promptSub}</span>}
+            </span>
             <svg className="area-prompt-diamond" width="58" height="58" viewBox="0 0 64 64" fill="none" aria-hidden="true">
               <path fill="#251f2b" d="M32 0 64 32 32 64 0 32Z" />
               <path stroke="#ffffff" strokeWidth="3.2" d="M32 9 55 32 32 55 9 32Z" />
@@ -184,21 +199,6 @@ export function App() {
         {view && view !== "projects" && world.current && <IslandPanel key={view} view={view} player={world.current.player()}
           close={() => setView(null)} travel={site => { world.current?.travel(site); setView(null); }} />}
       </>}
-      {status === "ready" && entered && activeSocial && (
-        <div className="coast-social-prompt" role="region" aria-label="Active social link">
-          <span className="coast-social-tag">{activeSocial.platform}</span>
-          <span className="coast-social-handle">{activeSocial.handle}</span>
-          <button
-            type="button"
-            onClick={() => {
-              coastalAudio.playEnter("open");
-              window.open(activeSocial.href, "_blank", "noopener,noreferrer");
-            }}
-          >
-            Open ↗
-          </button>
-        </div>
-      )}
       {status === "ready" && entered && !view && <div className="coast-driving"><DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} /></div>}
       {entered && !view && <div className="coast-tools">
           <span className="coast-key-hint">WASD / arrows to drive | Space to drift | N sound</span>

@@ -26,7 +26,7 @@ export function moveInstances(mesh: THREE.InstancedMesh, start: number, count = 
   };
 }
 
-interface Fixture extends ObstacleOBB {
+export interface PushFixture extends ObstacleOBB {
   body?: {
     homeX: number; homeY: number; homeZ: number;
     height: number; mass: number; vx: number; vz: number;
@@ -34,21 +34,21 @@ interface Fixture extends ObstacleOBB {
   };
 }
 
-export function pushable(box: ObstacleOBB, height: number, mass: number, move: Translate): Fixture {
+export function pushable(box: ObstacleOBB, height: number, mass: number, move: Translate): PushFixture {
   return {
     ...box,
     body: { homeX: box.x, homeY: groundHeight(box.x, box.z), homeZ: box.z, height, mass, vx: 0, vz: 0, move },
   };
 }
 
-export function createCoastalCollisions(obstacles: Fixture[]) {
+export function createCoastalCollisions(obstacles: PushFixture[]) {
   // Only resting fixtures are indexed. Moving ones stay in the simulation until they stop.
-  const cells = new Map<number, Set<Fixture>>();
-  const moving = new Set<Fixture>();
-  const displaced = new Set<Fixture>();
+  const cells = new Map<number, Set<PushFixture>>();
+  const moving = new Set<PushFixture>();
+  const displaced = new Set<PushFixture>();
   const cell = (v: number) => Math.floor(v / 8);
   let indexed = 0;
-  function index(box: Fixture, add: boolean) {
+  function index(box: PushFixture, add: boolean) {
     const reach = Math.hypot(box.hx, box.hz) + 2.7;
     for (let x = cell(box.x - reach); x <= cell(box.x + reach); x++) {
       for (let z = cell(box.z - reach); z <= cell(box.z + reach); z++) {
@@ -61,7 +61,7 @@ export function createCoastalCollisions(obstacles: Fixture[]) {
     }
   }
 
-  function contact(car: PlayerDriftPhysics, box: Fixture) {
+  function contact(car: PlayerDriftPhysics, box: PushFixture) {
     const reach = 2.7 + box.hx + box.hz;
     if (Math.abs(car.pos.x - box.x) > reach || Math.abs(car.pos.z - box.z) > reach) return 0;
     const body = box.body;
@@ -93,7 +93,7 @@ export function createCoastalCollisions(obstacles: Fixture[]) {
     while (indexed < obstacles.length) index(obstacles[indexed++], true);
     let propImpact = 0;
     let heavyImpact = 0;
-    const record = (box: Fixture) => {
+    const record = (box: PushFixture) => {
       const hit = contact(car, box);
       if (hit <= 0) return;
       if (box.body) propImpact = Math.max(propImpact, hit);
@@ -121,6 +121,20 @@ export function createCoastalCollisions(obstacles: Fixture[]) {
     return { impact: Math.max(propImpact, heavyImpact), propImpact, heavyImpact, moved };
   }
 
+  function resetOne(box: PushFixture) {
+    if (!box.body) return;
+    const wasMoving = moving.has(box);
+    if (!wasMoving) index(box, false);
+    const body = box.body;
+    box.x = body.homeX;
+    box.z = body.homeZ;
+    body.vx = body.vz = 0;
+    body.move(0, 0, 0);
+    moving.delete(box);
+    displaced.delete(box);
+    index(box, true);
+  }
+
   function reset() {
     for (const box of displaced) {
       if (!moving.has(box)) index(box, false);
@@ -135,5 +149,5 @@ export function createCoastalCollisions(obstacles: Fixture[]) {
     displaced.clear();
   }
 
-  return { step, reset };
+  return { step, reset, resetOne };
 }

@@ -204,6 +204,10 @@ test("coastalAudio drives wind, ocean nature, car V8, mud/water splashes, collis
     audio.playEnter("start");
     assert.ok(fakeCtx.oscillators.length >= oscBeforeEnter + 4);
 
+    const oscBeforeReef = fakeCtx.oscillators.length;
+    audio.playReefNote(440);
+    assert.equal(fakeCtx.oscillators.length, oscBeforeReef + 2);
+
     // Ambient bird chirp triggers cleanly over time
     const oscBeforeBird = fakeCtx.oscillators.length;
     for (let i = 0; i < 60; i++) {

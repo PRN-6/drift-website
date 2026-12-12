@@ -1,6 +1,5 @@
 import { useEffect, type ReactNode } from "react";
 import { useIsMobileControls } from "../hooks/useIsMobileControls.ts";
-import { useArenaStore } from "../store/useArenaStore.ts";
 import type { InputState } from "../types/arena.ts";
 
 interface TouchControlButtonProps {
@@ -66,13 +65,6 @@ function TouchControlButton({
       {children}
     </button>
   );
-}
-
-export function MobileControls() {
-  const activeKeys = useArenaStore((s) => s.activeKeys);
-  const setTouchInput = useArenaStore((s) => s.actions.setTouchInput);
-
-  return <DrivingTouchControls activeKeys={activeKeys} setTouchInput={setTouchInput} />;
 }
 
 export function DrivingTouchControls({ activeKeys, setTouchInput }: {

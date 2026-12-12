@@ -1,18 +1,4 @@
-# Python cache
-__pycache__/
-*.py[cod]
-
-# Blender backup files
-*.blend1
-*.blend2
-
 # Node / Vite build
 node_modules/
 dist/
 .vite/
-
-# Raw archive (>100 MiB GitHub limit; extracted contents live in assets/drift_track/)
-drift-race-track-free.zip
-
-# Local shallow reference copy of brunosimon/folio-2025
-folio-2025/

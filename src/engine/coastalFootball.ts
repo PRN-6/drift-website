@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { ObstacleOBB } from "../types/arena.ts";
 import { FOOTBALL_PITCH as pitch } from "./coastalLayout.ts";
-import { pushable } from "./coastalPush.ts";
+import { pushable, type PushFixture } from "./coastalPush.ts";
 import { makeDeterministicRng } from "./folioCanopy.ts";
 
 // Both canvases draw in world units around the centre spot, with north at the top.
@@ -144,12 +144,73 @@ export function addFootballPitch(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
   ball.castShadow = ball.receiveShadow = true;
   field.add(ball);
   const spin = new THREE.Quaternion(), axis = new THREE.Vector3();
-  obstacles.push(pushable({ x: pitch.x, z: pitch.z, hx: radius, hz: radius, heading: 0 }, radius * 2, 1,
+  const ballFixture = pushable({ x: pitch.x, z: pitch.z, hx: radius, hz: radius, heading: 0 }, radius * 2, 1,
     (x, y, z) => {
       const dx = x - ball.position.x, dz = z - ball.position.z;
       const distance = Math.hypot(dx, dz);
       if (distance > 0) ball.quaternion.premultiply(spin.setFromAxisAngle(axis.set(dz / distance, 0, -dx / distance), distance / radius));
       ball.position.set(x, radius + y, z);
-    }));
-  return () => { texture.dispose(); net.geometry.dispose(); net.material.dispose(); };
+    });
+  obstacles.push(ballFixture);
+
+  // Touchline reset board so players can click/Enter to return the ball to the center circle
+  const signGroup = new THREE.Group();
+  const bx = pitch.width / 2 + 2.2;
+  const bz = -3.5;
+  signGroup.position.set(bx, 0, bz);
+  signGroup.rotation.y = -0.34;
+  field.add(signGroup);
+  obstacles.push({ x: pitch.x + bx, z: pitch.z + bz, hx: 1.65, hz: 0.25, heading: -0.34 });
+  const wood = new THREE.MeshLambertMaterial({ color: 0x5c3e2c });
+  const postGeo = new THREE.CylinderGeometry(0.11, 0.13, 1.5, 8);
+  for (const px of [-1.05, 1.05]) {
+    const p = new THREE.Mesh(postGeo, wood);
+    p.position.set(px, 0.72, 0);
+    p.castShadow = p.receiveShadow = true;
+    signGroup.add(p);
+  }
+  const boardCanvas = document.createElement("canvas");
+  boardCanvas.width = 512;
+  boardCanvas.height = 144;
+  const bctx = boardCanvas.getContext("2d")!;
+  bctx.fillStyle = "#362722";
+  bctx.fillRect(0, 0, 512, 144);
+  bctx.strokeStyle = "#f4dfb8";
+  bctx.lineWidth = 6;
+  bctx.strokeRect(5, 5, 502, 134);
+  bctx.textAlign = "center";
+  bctx.fillStyle = "#ffdf9e";
+  bctx.font = "bold 46px sans-serif";
+  bctx.fillText("MUDDY PITCH", 256, 62);
+  bctx.fillStyle = "#fff5e0";
+  bctx.font = "bold 34px sans-serif";
+  bctx.fillText("ENTER TO RESET BALL", 256, 112);
+  const boardTex = new THREE.CanvasTexture(boardCanvas);
+  boardTex.colorSpace = THREE.SRGBColorSpace;
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.9, 0.14), new THREE.MeshLambertMaterial({ color: 0x453129 }));
+  backing.position.set(0, 1.68, 0);
+  backing.rotation.x = -0.22;
+  backing.castShadow = backing.receiveShadow = true;
+  signGroup.add(backing);
+  const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(3.16, 0.86), new THREE.MeshBasicMaterial({ map: boardTex }));
+  boardFace.position.set(0, 0, 0.075);
+  backing.add(boardFace);
+
+  return {
+    anchor: new THREE.Vector3(pitch.x + bx, pitch.elevation + 3.05, pitch.z + bz),
+    inRange(x: number, z: number) {
+      return (
+        Math.hypot(x - pitch.x, z - pitch.z) <= 24 ||
+        Math.hypot(x - (pitch.x + bx), z - (pitch.z + bz)) <= 10
+      );
+    },
+    hit(ray: THREE.Raycaster) {
+      return ray.intersectObjects([ball, signGroup], true).length > 0;
+    },
+    resetBall(resetBody: (box: PushFixture) => void) {
+      ball.quaternion.identity();
+      resetBody(ballFixture);
+    },
+    dispose() { texture.dispose(); boardTex.dispose(); net.geometry.dispose(); net.material.dispose(); },
+  };
 }

@@ -49,7 +49,7 @@ function evaluateRampSurface(x: number, z: number, ramps: RampDef[]): RampSample
   return null;
 }
 
-export function resolveCarRampWallCollision(car: SimCar, ramps: RampDef[], prevY: number, wasOnRamp: boolean): number {
+export function resolveCarRampWallCollision(car: PlayerDriftPhysics, ramps: RampDef[], prevY: number, wasOnRamp: boolean): number {
   if (wasOnRamp) return 0;
   let maxImpact = 0;
   for (const ramp of ramps) {
@@ -147,8 +147,6 @@ interface VehicleStepState {
   _quat: THREE.Quaternion;
   _telemetry: CarTelemetry;
 }
-
-export type SimCar = PlayerDriftPhysics | ChaseDriftAI;
 
 function writeTelemetryState(state: VehicleStepState): CarTelemetry {
   state._quat.setFromAxisAngle(UP, state.heading);
@@ -381,7 +379,7 @@ function stepVehicleDynamics(
     );
 
     if (ramps.length > 0 && !canRideHit) {
-      const wallHit = resolveCarRampWallCollision(state as unknown as SimCar, ramps, prevY, wasOnRamp);
+      const wallHit = resolveCarRampWallCollision(state as PlayerDriftPhysics, ramps, prevY, wasOnRamp);
       if (wallHit > state.landingImpact) state.landingImpact = wallHit;
       if (wallHit > 0) {
         hit = evaluateRampSurface(state.pos.x, state.pos.z, ramps);
@@ -567,668 +565,6 @@ export class PlayerDriftPhysics implements VehicleStepState {
   }
 }
 
-interface Breadcrumb {
-  pos: THREE.Vector3;
-  heading: number;
-  slip: number;
-}
-
-interface SafetyAvoidance {
-  danger: number;
-  evadeX: number;
-  evadeZ: number;
-  closingSpeed: number;
-  dist: number;
-  predDist: number;
-  speedCap: number;
-}
-
-/**
- * Autonomous Tandem Chase AI (2011 GT-R GT1 #22) using the same physical bicycle + tire model.
- */
-export class ChaseDriftAI implements VehicleStepState {
-  pos = new THREE.Vector3(0, 0, -8.2);
-  vy = 0;
-  heading = 0;
-  vel = new THREE.Vector3(0, 0, 0);
-  yawRate = 0;
-  frontWheelAngle = 0;
-  steerAngle = 0;
-  spinDist = 0;
-  rollRad = 0;
-  pitchRad = 0;
-  slipAngle = 0;
-  smokeIntensity = 0;
-  speedKmh = 0;
-  isDrifting = false;
-  isBraking = false;
-  isAirborne = false;
-  onRamp = false;
-  airTime = 0;
-  lastJumpDistance = 0;
-  landingFlashTimer = 0;
-  landingImpact = 0;
-  launchOriginX = 0;
-  launchOriginZ = 0;
-  _surfaceNormal = new THREE.Vector3(0, 1, 0);
-  _tiltQuat = new THREE.Quaternion();
-  _quat = new THREE.Quaternion();
-  _telemetry = createTelemetryState();
-
-  trail: Breadcrumb[] = [];
-  private _lastTrailPos = new THREE.Vector3(0, 0, 0);
-  private _idleTime = 1.0;
-  private _isDonuting = false;
-  private _backingOut = false;
-  private _donutDir: 1 | -1 = 1;
-  private _showTimer = 0;
-  private _showIdx = 0;
-  private _curveU = 0;
-  private _tmpTarget = new THREE.Vector3();
-  private _tmpDelta = new THREE.Vector3();
-
-  reset(playerPos: THREE.Vector3, playerHeading: number, obstacles: ObstacleOBB[] = []): void {
-    let bx = playerPos.x - Math.sin(playerHeading) * 8.2;
-    let bz = playerPos.z - Math.cos(playerHeading) * 8.2;
-    for (const obs of obstacles) {
-      if (obs.active === false || !obs.aiKeepOut) continue;
-      const fwdX = Math.sin(obs.heading);
-      const fwdZ = Math.cos(obs.heading);
-      const leftX = Math.cos(obs.heading);
-      const leftZ = -Math.sin(obs.heading);
-      const lx = (bx - obs.x) * leftX + (bz - obs.z) * leftZ;
-      const lz = (bx - obs.x) * fwdX + (bz - obs.z) * fwdZ;
-      if (Math.abs(lx) < obs.hx + 4.5 && lz > -(obs.hz + 4.5) && lz < obs.hz + 5.5) {
-        const shift = obs.hz + 14.0 - lz;
-        bx += fwdX * shift;
-        bz += fwdZ * shift;
-      }
-    }
-    this.pos.set(bx, 0, bz);
-    this.vy = 0;
-    this.heading = playerHeading;
-    this.vel.set(0, 0, 0);
-    this.yawRate = 0;
-    this.frontWheelAngle = 0;
-    this.steerAngle = 0;
-    this.spinDist = 0;
-    this.rollRad = 0;
-    this.pitchRad = 0;
-    this.slipAngle = 0;
-    this.smokeIntensity = 0;
-    this.speedKmh = 0;
-    this.isDrifting = false;
-    this.isBraking = false;
-    this.isAirborne = false;
-    this.onRamp = false;
-    this.airTime = 0;
-    this.lastJumpDistance = 0;
-    this.landingFlashTimer = 0;
-    this.landingImpact = 0;
-    this._surfaceNormal.set(0, 1, 0);
-    this.trail = [{ pos: playerPos.clone(), heading: playerHeading, slip: 0 }];
-    this._lastTrailPos.copy(playerPos);
-    this._idleTime = 1.0;
-    this._isDonuting = false;
-    this._backingOut = false;
-    this._donutDir = 1;
-    this._showTimer = 0;
-    this._showIdx = 0;
-    this._curveU = 0;
-  }
-
-  private _computePlayerSafetyAvoidance(player: PlayerDriftPhysics, allowCloseFollow = false): SafetyAvoidance {
-    const leadT = Math.min(0.38, player.vel.length() * 0.025);
-    const pPredX = player.pos.x + player.vel.x * leadT;
-    const pPredZ = player.pos.z + player.vel.z * leadT;
-
-    const relX = this.pos.x - player.pos.x;
-    const relZ = this.pos.z - player.pos.z;
-    const dist = Math.hypot(relX, relZ);
-    const urX = dist > 0.15 ? relX / dist : 0;
-    const urZ = dist > 0.15 ? relZ / dist : -1;
-
-    const relPredX = this.pos.x - pPredX;
-    const relPredZ = this.pos.z - pPredZ;
-    const distToPredPlayer = Math.hypot(relPredX, relPredZ);
-
-    const rvx = this.vel.x - player.vel.x;
-    const rvz = this.vel.z - player.vel.z;
-    const closingSpeed = -(rvx * urX + rvz * urZ);
-    const rvSq = rvx * rvx + rvz * rvz;
-
-    const tca = clamp((closingSpeed * dist) / Math.max(0.25, rvSq), 0, 1.25);
-    const predX = relX + rvx * tca;
-    const predZ = relZ + rvz * tca;
-    const predDist = Math.hypot(predX, predZ);
-
-    const minClear = allowCloseFollow ? 7.2 : 7.6;
-    const hardFloor = allowCloseFollow ? 5.5 : 5.8;
-    const effDist = Math.min(dist, distToPredPlayer);
-    const proxDanger = smoothstep(minClear, hardFloor, effDist);
-    const predDanger =
-      smoothstep(minClear + 0.8, hardFloor, predDist) * smoothstep(1.0, 3.8, closingSpeed);
-    const danger = Math.max(proxDanger, predDanger);
-
-    const angMom = relZ * rvx - relX * rvz;
-    const sideSign = Math.abs(angMom) > 0.4 ? (angMom >= 0 ? 1 : -1) : this._donutDir;
-    const utX = sideSign * urZ;
-    const utZ = -sideSign * urX;
-
-    const evadeX = urX * 1.75 + utX * 1.30;
-    const evadeZ = urZ * 1.75 + utZ * 1.30;
-
-    let speedCap = 999;
-    if (dist < 6.0 && closingSpeed > 0.6) {
-      speedCap = 1.8;
-    } else if (danger > 0.25 && closingSpeed > 1.4) {
-      speedCap = Math.max(3.5, 9.2 - danger * 6.2);
-    }
-
-    return { danger, evadeX, evadeZ, closingSpeed, dist, predDist, speedCap };
-  }
-
-  private _evalFrontCurve(
-    u: number,
-    curveType: string,
-    player: PlayerDriftPhysics,
-    obstacles: ObstacleOBB[] = []
-  ): { x: number; z: number } {
-    const orbitOrigin = getSafeOrbitCenter(player.pos, obstacles);
-    const pFwdX = Math.sin(player.heading);
-    const pFwdZ = Math.cos(player.heading);
-    const pLeftX = Math.cos(player.heading);
-    const pLeftZ = -Math.sin(player.heading);
-
-    let lat = 0;
-    let fwd = 12.0;
-    if (curveType === "figure8_front") {
-      lat = 8.6 * Math.sin(u);
-      fwd = 12.6 + 3.4 * Math.sin(2 * u);
-    } else {
-      lat = 9.2 * Math.cos(u);
-      fwd = 13.6 + 2.4 * Math.sin(u) + 0.9 * Math.cos(2 * u);
-    }
-
-    return {
-      x: orbitOrigin.x + pLeftX * lat + pFwdX * fwd,
-      z: orbitOrigin.z + pLeftZ * lat + pFwdZ * fwd,
-    };
-  }
-
-  private _initCurvePhase(curveType: string, player: PlayerDriftPhysics, obstacles: ObstacleOBB[] = []): void {
-    let bestScore = -Infinity;
-    let bestU = 0;
-    const aiSpeed = this.vel.length();
-    const vx = aiSpeed > 1 ? this.vel.x / aiSpeed : Math.sin(this.heading);
-    const vz = aiSpeed > 1 ? this.vel.z / aiSpeed : Math.cos(this.heading);
-
-    for (let i = 0; i < 32; i++) {
-      const u = (i / 32) * Math.PI * 2;
-      const p0 = this._evalFrontCurve(u, curveType, player, obstacles);
-      const p1 = this._evalFrontCurve(u + 0.12, curveType, player, obstacles);
-      const tx = p1.x - p0.x;
-      const tz = p1.z - p0.z;
-      const tLen = Math.hypot(tx, tz) || 1;
-      const align = (tx / tLen) * vx + (tz / tLen) * vz;
-      const d = Math.hypot(p0.x - this.pos.x, p0.z - this.pos.z);
-      const toPtX = p0.x - this.pos.x;
-      const toPtZ = p0.z - this.pos.z;
-      const fwdDot = (toPtX * vx + toPtZ * vz) / Math.max(1.0, d);
-      const score = align * 8.0 + fwdDot * 5.0 - d * 0.35;
-      if (score > bestScore) {
-        bestScore = score;
-        bestU = u;
-      }
-    }
-    this._curveU = bestU;
-  }
-
-  private _updateFreestyleCurve(
-    dt: number,
-    player: PlayerDriftPhysics,
-    curveType: string,
-    obstacles: ObstacleOBB[] = []
-  ): void {
-    let bestDist = Infinity;
-    let bestU = this._curveU;
-    for (let i = 0; i <= 14; i++) {
-      const u = this._curveU - 0.15 + (i / 14) * 1.05;
-      const pt = this._evalFrontCurve(u, curveType, player, obstacles);
-      const d = Math.hypot(pt.x - this.pos.x, pt.z - this.pos.z);
-      if (d < bestDist) {
-        bestDist = d;
-        bestU = u;
-      }
-    }
-    this._curveU = bestU % (Math.PI * 2);
-    if (this._curveU < 0) this._curveU += Math.PI * 2;
-
-    const lookPt = this._evalFrontCurve(this._curveU + 0.48, curveType, player, obstacles);
-    let dx = lookPt.x - this.pos.x;
-    let dz = lookPt.z - this.pos.z;
-
-    const safety = this._computePlayerSafetyAvoidance(player, false);
-    if (safety.danger > 0.02) {
-      const targetLen = Math.hypot(dx, dz) || 1;
-      dx += safety.evadeX * safety.danger * Math.max(8.5, targetLen * 1.85);
-      dz += safety.evadeZ * safety.danger * Math.max(8.5, targetLen * 1.85);
-    }
-    if (obstacles.length > 0) {
-      const avoid = computeObstacleRepulsion(this.pos, obstacles);
-      dx += avoid.x * 6.0;
-      dz += avoid.z * 6.0;
-    }
-
-    const targetBearing = Math.atan2(dx, dz);
-    const aiSpeed = this.vel.length();
-    const velAngle = aiSpeed > 1.8 ? Math.atan2(this.vel.x, this.vel.z) : this.heading;
-    const headingErr = wrapAngle(targetBearing - this.heading);
-    const velErr = wrapAngle(targetBearing - velAngle);
-
-    const absAiSlip = Math.abs(this.slipAngle);
-    const turnAuthority = 1.0 - smoothstep(0.28, 0.56, absAiSlip) * (1.0 - safety.danger * 0.85);
-    const steerGain = 1.55 + safety.danger * 0.65;
-    const turnCmd =
-      clamp(velErr * steerGain + headingErr * (0.25 + safety.danger * 0.35), -0.62, 0.62) * turnAuthority;
-    const counterCmd = clamp(this.slipAngle * (1.15 - safety.danger * 0.45), -0.62, 0.62);
-    const targetWheelAngle = clamp(turnCmd + counterCmd, -0.62, 0.62);
-
-    const diff = targetWheelAngle - this.frontWheelAngle;
-    const maxStep = 11.5 * dt;
-    this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
-    this.steerAngle = this.frontWheelAngle;
-
-    const turnPenalty = smoothstep(0.32, 1.05, Math.abs(velErr));
-    let desiredTotalSpeed = safety.dist < 6.8 ? 6.4 : 10.2 - 2.2 * turnPenalty;
-    desiredTotalSpeed = Math.min(desiredTotalSpeed, safety.speedCap);
-    const throttle = clamp((desiredTotalSpeed - aiSpeed) * 0.90, -1.0, 1.0);
-
-    const aiFwdSpeed = this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
-    const kickHandbrake =
-      safety.danger < 0.14 &&
-      absAiSlip < 0.30 &&
-      aiFwdSpeed > 6.8 &&
-      Math.abs(velErr) > 0.20 &&
-      Math.abs(velErr) < 0.78 &&
-      safety.dist > 7.4;
-
-    const curveEvadeGrip = smoothstep(0.18, 0.55, safety.danger);
-    stepVehicleDynamics(this, dt, throttle, targetWheelAngle, kickHandbrake, {
-      muFront: 2.02 + curveEvadeGrip * 0.14,
-      muRear: 0.84 + curveEvadeGrip * 1.05,
-      engineForce: 28500,
-      maxSpeed: 22.0,
-      powerOversteerSpeed: 999,
-    });
-  }
-
-  private _updateDonutDrift(dt: number, player: PlayerDriftPhysics, obstacles: ObstacleOBB[] = []): void {
-    const orbitOrigin = getSafeOrbitCenter(player.pos, obstacles);
-    const relX = this.pos.x - orbitOrigin.x;
-    const relZ = this.pos.z - orbitOrigin.z;
-    const dist = Math.hypot(relX, relZ);
-
-    const urX = dist > 0.2 ? relX / dist : 0;
-    const urZ = dist > 0.2 ? relZ / dist : -1;
-    const utX = this._donutDir * urZ;
-    const utZ = -this._donutDir * urX;
-
-    const targetRadius = 9.0;
-    const radErr = dist - targetRadius;
-    const vRadial = this.vel.x * urX + this.vel.z * urZ;
-
-    const safety = this._computePlayerSafetyAvoidance(player, false);
-    const closeEscape = smoothstep(7.6, 5.4, Math.min(dist, safety.dist));
-    const radialPull = clamp(radErr * 0.12 + vRadial * 0.14, -0.58, 0.36) - closeEscape * 1.95;
-    let desDirX = utX - urX * radialPull;
-    let desDirZ = utZ - urZ * radialPull;
-    if (safety.danger > 0.02) {
-      desDirX += safety.evadeX * safety.danger * 2.4;
-      desDirZ += safety.evadeZ * safety.danger * 2.4;
-    }
-
-    const avoid = computeObstacleRepulsion(this.pos, obstacles);
-    const avoidMag = Math.hypot(avoid.x, avoid.z);
-    desDirX += avoid.x * 4.5;
-    desDirZ += avoid.z * 4.5;
-
-    const desLen = Math.hypot(desDirX, desDirZ) || 1;
-    const dirX = desDirX / desLen;
-    const dirZ = desDirZ / desLen;
-    const targetBearing = Math.atan2(dirX, dirZ);
-
-    const aiSpeed = this.vel.length();
-    const velAngle = aiSpeed > 1.6 ? Math.atan2(this.vel.x, this.vel.z) : this.heading;
-    const velErr = wrapAngle(targetBearing - velAngle);
-
-    const avoidDanger = smoothstep(0.25, 1.4, avoidMag);
-    const anyDanger = Math.max(safety.danger, avoidDanger);
-    const targetSlip = -this._donutDir * 0.75;
-    const absAiSlip = Math.abs(this.slipAngle);
-    const driftEngaged = smoothstep(3.5, 6.0, aiSpeed) * (1.0 - smoothstep(0.55, 1.05, Math.abs(velErr)));
-
-    const slipHoldStrength = 1.0 - smoothstep(0.18, 0.52, anyDanger);
-    const targetYawRate = this._donutDir * (aiSpeed / Math.max(4.8, dist));
-    const orbitSteer = velErr * (1.35 + anyDanger * 0.95);
-    const slipHold = (this.slipAngle - targetSlip) * 1.05 * driftEngaged * slipHoldStrength;
-    const yawHold = -(this.yawRate - targetYawRate) * 0.25 * driftEngaged * slipHoldStrength;
-    const rawSteer = orbitSteer + slipHold + yawHold;
-
-    const excessSlip = Math.max(0, -this.slipAngle * this._donutDir - 0.70);
-    const maxOpp = -(0.22 + Math.min(0.40, excessSlip * 1.8));
-    const targetWheelAngle =
-      aiSpeed > 5.0 && driftEngaged > 0.4 && anyDanger < 0.25
-        ? clamp(rawSteer * this._donutDir, maxOpp, 0.58) * this._donutDir
-        : clamp(rawSteer, -0.62, 0.62);
-
-    const diff = targetWheelAngle - this.frontWheelAngle;
-    const maxStep = 11.5 * dt;
-    this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
-    this.steerAngle = this.frontWheelAngle;
-
-    const toCenterDot = -(Math.sin(this.heading) * urX + Math.cos(this.heading) * urZ);
-    const aiFwdSpeed = this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
-
-    if (Math.min(dist, safety.dist) < 6.0 && (toCenterDot > 0.15 || safety.closingSpeed > 0.3) && aiSpeed < 4.5) {
-      this._backingOut = true;
-    } else if (Math.min(dist, safety.dist) >= 7.6 || toCenterDot <= -0.1) {
-      this._backingOut = false;
-    }
-
-    let throttle: number;
-    let kickHandbrake = false;
-    if (this._backingOut) {
-      const targetRev = -4.8;
-      throttle = clamp((targetRev - aiFwdSpeed) * 0.95, -1.0, 0.5);
-    } else {
-      let desiredTotalSpeed =
-        Math.min(dist, safety.dist) < 6.8 ? 6.6 : clamp(11.4 - radErr * 0.95 - vRadial * 0.35, 8.0, 13.8);
-      desiredTotalSpeed = Math.min(desiredTotalSpeed, safety.speedCap);
-      const speedErr = desiredTotalSpeed - aiSpeed;
-      throttle = clamp(speedErr * 0.90, -1.0, 1.0);
-      kickHandbrake =
-        anyDanger < 0.14 &&
-        absAiSlip < 0.38 &&
-        aiSpeed > 6.5 &&
-        Math.min(dist, safety.dist) > 7.4 &&
-        Math.abs(velErr) < 0.5;
-    }
-
-    const donutEvadeGrip = smoothstep(0.18, 0.55, anyDanger);
-    stepVehicleDynamics(this, dt, throttle, targetWheelAngle, kickHandbrake, {
-      muFront: 2.02 + donutEvadeGrip * 0.14,
-      muRear: 0.84 + donutEvadeGrip * 1.05,
-      engineForce: 28500,
-      maxSpeed: 22.0,
-      powerOversteerSpeed: 999,
-    });
-  }
-
-    update(dt: number, player: PlayerDriftPhysics, obstacles: ObstacleOBB[] = [], ramps: RampDef[] = []): void {
-    if (dt <= 0) return;
-
-    const pFwdX = Math.sin(player.heading);
-    const pFwdZ = Math.cos(player.heading);
-    const playerSpeed = player.vel.length();
-    const playerSpinning = Math.abs(player.yawRate) > 0.35;
-
-    if (playerSpeed > 1.35 || playerSpinning) {
-      if (this._isDonuting) {
-        this._isDonuting = false;
-        this._backingOut = false;
-        this._showTimer = 0;
-        this._showIdx = 0;
-        this.trail = [{ pos: player.pos.clone(), heading: player.heading, slip: 0 }];
-        this._lastTrailPos.copy(player.pos);
-      }
-      this._idleTime = 0;
-    } else {
-      this._idleTime += dt;
-      if (!this._isDonuting && this._idleTime >= 0.45) {
-        this._isDonuting = true;
-        this._showTimer = 0;
-        this._showIdx = 0;
-        const relX = this.pos.x - player.pos.x;
-        const relZ = this.pos.z - player.pos.z;
-        const dist = Math.hypot(relX, relZ);
-        if (dist > 0.5 && this.vel.length() > 2.0) {
-          const dotT = this.vel.x * (relZ / dist) + this.vel.z * (-relX / dist);
-          this._donutDir = dotT >= 0 ? 1 : -1;
-        } else {
-          this._donutDir = 1;
-        }
-      }
-    }
-
-    if (this._isDonuting) {
-      const moveDurations = [7.5, 10.5, 9.0, 7.5];
-      const moveNames = ["donut_left", "figure8_front", "manji_arc", "donut_right"] as const;
-      this._showTimer += dt;
-      const curMove = moveNames[this._showIdx];
-      const fwdFromPlayer = (this.pos.x - player.pos.x) * pFwdX + (this.pos.z - player.pos.z) * pFwdZ;
-      const velAlongPlayerFwd = this.vel.x * pFwdX + this.vel.z * pFwdZ;
-      const readyToSwitch =
-        this._showTimer >= moveDurations[this._showIdx] &&
-        (curMove !== "donut_left" || (fwdFromPlayer > -1.0 && velAlongPlayerFwd > 4.0) || this._showTimer > 12.5);
-
-      if (readyToSwitch) {
-        this._showTimer = 0;
-        this._showIdx = (this._showIdx + 1) % moveNames.length;
-        const nextMove = moveNames[this._showIdx];
-        if (nextMove === "figure8_front" || nextMove === "manji_arc") {
-          this._initCurvePhase(nextMove, player, obstacles);
-        } else {
-          const relX = this.pos.x - player.pos.x;
-          const relZ = this.pos.z - player.pos.z;
-          const dist = Math.hypot(relX, relZ);
-          const dotT = dist > 0.5 ? this.vel.x * (relZ / dist) + this.vel.z * (-relX / dist) : 1;
-          this._donutDir = dotT >= 0 ? 1 : -1;
-        }
-      }
-      const activeMove = moveNames[this._showIdx];
-      if (activeMove === "figure8_front" || activeMove === "manji_arc") {
-        this._updateFreestyleCurve(dt, player, activeMove, obstacles);
-      } else {
-        this._updateDonutDrift(dt, player, obstacles);
-      }
-      return;
-    }
-
-    if (this._lastTrailPos.distanceTo(player.pos) > 0.5) {
-      this.trail.push({
-        pos: player.pos.clone(),
-        heading: player.heading,
-        slip: player.slipAngle,
-      });
-      this._lastTrailPos.copy(player.pos);
-      if (this.trail.length > 240) {
-        this.trail.shift();
-      }
-    }
-
-    const distToPlayer = this.pos.distanceTo(player.pos);
-    const playerFwdVel = player.vel.x * pFwdX + player.vel.z * pFwdZ;
-
-    let steerTarget: THREE.Vector3 | null = null;
-    let arcLen = 0;
-    for (let i = this.trail.length - 1; i > 0; i--) {
-      arcLen += this.trail[i].pos.distanceTo(this.trail[i - 1].pos);
-      if (arcLen >= 2.2) {
-        steerTarget = this.trail[i - 1].pos;
-        break;
-      }
-    }
-    if (!steerTarget) {
-      this._tmpTarget.set(player.pos.x - pFwdX * 2.4, 0, player.pos.z - pFwdZ * 2.4);
-    } else {
-      this._tmpTarget.copy(steerTarget);
-    }
-
-    this._tmpDelta.copy(this._tmpTarget).sub(this.pos);
-    const distToTarget = this._tmpDelta.length();
-    const chaseSafety = this._computePlayerSafetyAvoidance(player, true);
-    if (chaseSafety.danger > 0.02) {
-      this._tmpDelta.x += chaseSafety.evadeX * chaseSafety.danger * Math.max(7.5, distToTarget * 1.75);
-      this._tmpDelta.z += chaseSafety.evadeZ * chaseSafety.danger * Math.max(7.5, distToTarget * 1.75);
-    }
-    if (obstacles.length > 0 && distToTarget > 0.4) {
-      const avoid = computeObstacleRepulsion(this.pos, obstacles);
-      this._tmpDelta.x += avoid.x * Math.min(distToTarget, 6.0);
-      this._tmpDelta.z += avoid.z * Math.min(distToTarget, 6.0);
-    }
-
-    const targetBearing = distToTarget > 0.6 ? Math.atan2(this._tmpDelta.x, this._tmpDelta.z) : player.heading;
-
-    const aiSpeed = this.vel.length();
-    const velAngle = aiSpeed > 2.5 ? Math.atan2(this.vel.x, this.vel.z) : this.heading;
-    const headingErr = wrapAngle(targetBearing - this.heading);
-    const velErr = wrapAngle(targetBearing - velAngle);
-
-    const absAiSlip = Math.abs(this.slipAngle);
-    const turnAuthority = 1.0 - smoothstep(0.28, 0.56, absAiSlip) * (1.0 - chaseSafety.danger * 0.85);
-    const steerGain = 1.45 + chaseSafety.danger * 0.75;
-    const turnCmd =
-      clamp(velErr * steerGain + headingErr * (0.45 + chaseSafety.danger * 0.35), -0.62, 0.62) * turnAuthority;
-    const counterCmd = clamp(this.slipAngle * (1.15 - chaseSafety.danger * 0.45), -0.62, 0.62);
-    const targetWheelAngle = clamp(turnCmd + counterCmd, -0.62, 0.62);
-
-    const diff = targetWheelAngle - this.frontWheelAngle;
-    const maxStep = 9.5 * dt;
-    this.frontWheelAngle += clamp(diff, -maxStep, maxStep);
-    this.steerAngle = this.frontWheelAngle;
-
-    const aiFwdSpeed = this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
-    const alignCos = Math.cos(headingErr);
-
-    const aiBehindPlayer = (player.pos.x - this.pos.x) * pFwdX + (player.pos.z - this.pos.z) * pFwdZ > 0.0;
-    const toPlayerX = (player.pos.x - this.pos.x) / Math.max(0.5, distToPlayer);
-    const toPlayerZ = (player.pos.z - this.pos.z) / Math.max(0.5, distToPlayer);
-    const noseFacingPlayer = Math.sin(this.heading) * toPlayerX + Math.cos(this.heading) * toPlayerZ;
-
-    let desiredSpeed = 0;
-    if (distToPlayer < 5.8 && noseFacingPlayer > 0.25 && chaseSafety.closingSpeed > -0.5) {
-      desiredSpeed = -5.0;
-    } else if (aiBehindPlayer && distToPlayer < 6.8) {
-      desiredSpeed = Math.max(0, playerFwdVel * 0.38);
-    } else if (!aiBehindPlayer || distToPlayer > 6.5 || playerSpeed > 1.2) {
-      const gapErr = distToPlayer - 7.6;
-      const turnPenalty = smoothstep(0.45, 1.25, Math.abs(velErr));
-      const maxCornerSpeed = 54.0 - 30.0 * turnPenalty;
-      const catchup = clamp(gapErr * 3.5, -5.0, 22.0);
-      desiredSpeed = clamp((playerSpeed + catchup) * (0.45 + 0.55 * Math.max(0, alignCos)), 0, maxCornerSpeed);
-    }
-    if (chaseSafety.danger > 0.15 && chaseSafety.closingSpeed > 1.2) {
-      desiredSpeed = Math.min(desiredSpeed, Math.max(-2.0, playerFwdVel + 1.8 - chaseSafety.danger * 8.5));
-    }
-
-    const speedErr = desiredSpeed - aiFwdSpeed;
-    const throttle = clamp(speedErr * 0.72, -1.0, 1.0);
-
-    const aiHandbrake =
-      chaseSafety.danger < 0.08 &&
-      absAiSlip < 0.14 &&
-      aiFwdSpeed > 12.0 &&
-      alignCos > 0.82 &&
-      distToPlayer > 8.4 &&
-      player.isDrifting &&
-      Math.abs(velErr) > 0.20;
-
-    stepVehicleDynamics(
-      this,
-      dt,
-      throttle,
-      targetWheelAngle,
-      aiHandbrake,
-      {
-        muFront: chaseSafety.danger > 0.15 ? 2.10 : 1.85,
-        muRear:
-          chaseSafety.danger > 0.15
-            ? 1.92
-            : player.isDrifting && alignCos > 0.72 && distToPlayer > 7.5 && distToPlayer < 13.0
-            ? 1.38
-            : 1.78,
-        engineForce: 28000,
-        maxSpeed: 54.0,
-      },
-      ramps
-    );
-  }
-
-  get showLabel(): string | null {
-    if (!this._isDonuting) return null;
-    const labels = ["DONUT DRIFT", "FIGURE-8 DRIFT", "MANJI SWEEP", "DONUT DRIFT"];
-    return labels[this._showIdx] || "DRIFT SHOW";
-  }
-
-  toTelemetry(): CarTelemetry {
-    return writeTelemetryState(this);
-  }
-}
-
-const _orbitCenter = new THREE.Vector3();
-
-function computeObstacleRepulsion(pos: THREE.Vector3, obstacles: ObstacleOBB[]): { x: number; z: number } {
-  let rx = 0;
-  let rz = 0;
-  for (const obs of obstacles) {
-    if (obs.active === false) continue;
-    const fwdX = Math.sin(obs.heading);
-    const fwdZ = Math.cos(obs.heading);
-    const leftX = Math.cos(obs.heading);
-    const leftZ = -Math.sin(obs.heading);
-    const dx = pos.x - obs.x;
-    const dz = pos.z - obs.z;
-
-    const lx = dx * leftX + dz * leftZ;
-    const lz = dx * fwdX + dz * fwdZ;
-    const cx = clamp(lx, -obs.hx, obs.hx);
-    const cz = clamp(lz, -obs.hz, obs.hz);
-
-    const offL = lx - cx;
-    const offF = lz - cz;
-    const d = Math.hypot(offL, offF);
-    const reach = obs.aiKeepOut ? 6.8 : 4.2;
-    if (d < reach) {
-      let wx: number;
-      let wz: number;
-      if (d > 0.001) {
-        wx = (offL / d) * leftX + (offF / d) * fwdX;
-        wz = (offL / d) * leftZ + (offF / d) * fwdZ;
-      } else {
-        wx = fwdX;
-        wz = fwdZ;
-      }
-      const w = smoothstep(reach, 0.8, d) * (obs.aiKeepOut ? 2.4 : 1.0);
-      rx += wx * w;
-      rz += wz * w;
-    }
-  }
-  return { x: rx, z: rz };
-}
-
-function getSafeOrbitCenter(playerPos: THREE.Vector3, obstacles: ObstacleOBB[]): THREE.Vector3 {
-  _orbitCenter.copy(playerPos);
-  for (const obs of obstacles) {
-    if (obs.active === false || (!obs.aiKeepOut && !obs.isRampAvoid)) continue;
-    const fwdX = Math.sin(obs.heading);
-    const fwdZ = Math.cos(obs.heading);
-    const leftX = Math.cos(obs.heading);
-    const leftZ = -Math.sin(obs.heading);
-    const dx = playerPos.x - obs.x;
-    const dz = playerPos.z - obs.z;
-    const lx = dx * leftX + dz * leftZ;
-    const lz = dx * fwdX + dz * fwdZ;
-    if (Math.abs(lx) < obs.hx + 10.5 && lz > -(obs.hz + 9.0) && lz < obs.hz + 17.5) {
-      const targetLz = obs.hz + 21.0;
-      const shiftFwd = targetLz - lz;
-      _orbitCenter.x += fwdX * shiftFwd;
-      _orbitCenter.z += fwdZ * shiftFwd;
-    }
-  }
-  return _orbitCenter;
-}
-
 interface SatSeparation {
   overlap: number;
   nx: number;
@@ -1293,72 +629,15 @@ export function findSatSeparation(
 }
 
 /**
- * 2D Oriented Bounding Box (SAT) rigid-body car-to-car collision response.
- */
-export function resolveCarCollision(carA: SimCar, carB: SimCar): number {
-  if (Math.abs(carA.pos.y - carB.pos.y) > 1.35) return 0;
-  const sep = findSatSeparation(
-    carA.pos.x,
-    carA.pos.z,
-    carA.heading,
-    1.04,
-    2.40,
-    carB.pos.x,
-    carB.pos.z,
-    carB.heading,
-    1.01,
-    2.32
-  );
-  if (!sep) return 0;
-
-  const push = sep.overlap * 0.5 + 0.01;
-  carA.pos.x += sep.nx * push;
-  carA.pos.z += sep.nz * push;
-  carB.pos.x -= sep.nx * push;
-  carB.pos.z -= sep.nz * push;
-
-  const rvx = carA.vel.x - carB.vel.x;
-  const rvz = carA.vel.z - carB.vel.z;
-  const vn = rvx * sep.nx + rvz * sep.nz;
-
-  let impactSpeed = 0;
-  if (vn < 0) {
-    impactSpeed = -vn;
-    const restitution = 0.48;
-    const impulse = -(1 + restitution) * vn * 0.5;
-
-    carA.vel.x += sep.nx * impulse;
-    carA.vel.z += sep.nz * impulse;
-    carB.vel.x -= sep.nx * impulse;
-    carB.vel.z -= sep.nz * impulse;
-
-    carA.vel.x *= 0.92;
-    carA.vel.z *= 0.92;
-    carB.vel.x *= 0.92;
-    carB.vel.z *= 0.92;
-
-    const torqueArm = (carB.pos.x - carA.pos.x) * sep.nz - (carB.pos.z - carA.pos.z) * sep.nx;
-    carA.yawRate += clamp(torqueArm * impulse * 0.08, -1.6, 1.6);
-    carB.yawRate -= clamp(torqueArm * impulse * 0.08, -1.6, 1.6);
-
-    const jolt = clamp(impactSpeed * 0.008, 0, 0.07);
-    carA.rollRad += (sep.nx * sep.aLeftX + sep.nz * sep.aLeftZ) * jolt;
-    carB.rollRad -= (sep.nx * sep.bLeftX + sep.nz * sep.bLeftZ) * jolt;
-  }
-
-  return impactSpeed;
-}
-
-/**
  * 2D SAT rigid-body collision between a car and a static infinite-mass 3D monument OBB.
  */
 export function resolveCarObstacleCollision(
-  car: SimCar,
+  car: PlayerDriftPhysics,
   obs: ObstacleOBB,
   carHx = 1.04,
   carHz = 2.42
 ): number {
-  if (obs.active === false || obs.aiKeepOut || obs.isRampAvoid) return 0;
+  if (obs.active === false) return 0;
   const sep = findSatSeparation(
     car.pos.x,
     car.pos.z,
@@ -1395,14 +674,14 @@ export function resolveCarObstacleCollision(
 }
 
 function resolveCarLetterCollision(
-  car: SimCar,
+  car: PlayerDriftPhysics,
   letter: DynamicLetterBody,
   playerHx = 1.06,
   playerHz = 2.45
 ): number {
   if (car.pos.y - letter.pos.y > 0.95) return 0;
-  const carHx = car instanceof ChaseDriftAI ? 1.02 : playerHx;
-  const carHz = car instanceof ChaseDriftAI ? 2.36 : playerHz;
+  const carHx = playerHx;
+  const carHz = playerHz;
   const dx = car.pos.x - letter.pos.x;
   const dz = car.pos.z - letter.pos.z;
   const maxReach = carHz + carHx + letter.hx + letter.hz;
@@ -1515,7 +794,7 @@ const _activeLetters: DynamicLetterBody[] = [];
 export function stepDynamicLetters(
   dt: number,
   letters: DynamicLetterBody[],
-  cars: SimCar[],
+  cars: PlayerDriftPhysics[],
   groundY?: (x: number, z: number) => number,
   playerHx?: number,
   playerHz?: number
@@ -1525,7 +804,6 @@ export function stepDynamicLetters(
   let playerImpact = 0;
 
   for (const car of cars) {
-    const isPlayer = !(car instanceof ChaseDriftAI);
     const cx = car.pos.x;
     const cz = car.pos.z;
     for (let i = 0; i < letters.length; i++) {
@@ -1534,7 +812,7 @@ export function stepDynamicLetters(
       const dz = cz - letter.pos.z;
       if (dx * dx + dz * dz > 22.0) continue;
       const imp = resolveCarLetterCollision(car, letter, playerHx, playerHz);
-      if (isPlayer && imp > playerImpact) {
+      if (imp > playerImpact) {
         playerImpact = imp;
       }
     }
