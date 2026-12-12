@@ -1,4 +1,4 @@
-import { bankDistance, coast, FIREFLY_LANTERN, FOOTBALL_PITCH, PAPER_AIRFIELD, portfolioSites, REEF_KEYS, SOCIAL_PLAZA, trailDistance } from "./coastalLayout.ts";
+import { bankDistance, coast, FIREFLY_LANTERN, FOOTBALL_PITCH, PAPER_AIRFIELD, portfolioSites, REEF_KEYS, SOCIAL_PLAZA, trailDistance, UFO_CRASH } from "./coastalLayout.ts";
 import { drawPitchLines } from "./coastalFootball.ts";
 import { mapTrees } from "./coastalGroves.ts";
 import { spawn } from "./coastalDriver.ts";
@@ -12,6 +12,7 @@ export const destinations = [
   { id: "fireflies", label: "Firefly Lantern", x: FIREFLY_LANTERN.x - 3.4, z: FIREFLY_LANTERN.z + 3.8, heading: Math.atan2(3.4, -3.8) },
   { id: "reefkeys", label: "Reef Xylophone", x: REEF_KEYS.x - 10.1, z: REEF_KEYS.z, heading: Math.PI / 2 },
   { id: "airfield", label: "Paper Airfield", x: PAPER_AIRFIELD.x - 3, z: PAPER_AIRFIELD.z + 3.9, heading: Math.atan2(3, -3.9) },
+  { id: "ufo", label: "UFO Crash", x: UFO_CRASH.x - 4.4, z: UFO_CRASH.z - 5.2, heading: Math.atan2(4.4, 5.2) },
 ];
 export type Destination = typeof destinations[number];
 
@@ -51,7 +52,7 @@ export function islandAtlas() {
       if (bank < -2.2) layer = 1;
       if (bank < -6.5) layer = 0;
       if (stage.mud > 0.38 && bank > 0.6) layer = 8;
-      if (stage.edge < 0 && bank < 0) layer = 9;
+      if (trail < 0 && bank < 0) layer = 9;
       const index = (row * canvas.width + col) * 4;
       const color = colors[layer];
       pixels.data[index] = color[0];
@@ -99,6 +100,22 @@ export function islandAtlas() {
     ctx.arc(tree.x, tree.z, radius, 0, Math.PI * 2);
     ctx.fill();
   }
+  // Mark the SE UFO crash crater and tilted saucer on the island map
+  ctx.save();
+  ctx.translate(UFO_CRASH.x, UFO_CRASH.z);
+  ctx.fillStyle = "#5c4232";
+  ctx.beginPath();
+  ctx.arc(0, 0, 5.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#8a98ab";
+  ctx.beginPath();
+  ctx.arc(0.4, 0.3, 2.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#5af5c0";
+  ctx.beginPath();
+  ctx.arc(0.4, 0.3, 1.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
   atlas = canvas;
   return canvas;
 }

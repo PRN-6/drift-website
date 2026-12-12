@@ -3,7 +3,7 @@ import type { ObstacleOBB } from "../types/arena.ts";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { buildFoliageSpherePuffGeometry, createFoliageCanopyMaterial, makeDeterministicRng } from "./folioCanopy.ts";
-import { bankDistance, coast, controlsBedDepth, groundHeight, HERO_GARDEN, meadow, mudBogAt, pitchEdge, playAreaEdge, SOCIAL_PLAZA, trailDistance } from "./coastalLayout.ts";
+import { bankDistance, coast, controlsBedDepth, groundHeight, HERO_GARDEN, meadow, mudBogAt, pitchEdge, playAreaEdge, SOCIAL_PLAZA, trailDistance, UFO_CRASH } from "./coastalLayout.ts";
 
 import type { PlayerDriftPhysics } from "./carPhysics.ts";
 import { addCoastalFurniture, type CoastalFurnitureController } from "./coastalFurniture.ts";
@@ -48,9 +48,9 @@ for (let i = 0; i < 220; i++) {
   }
 }
 
-// Clear only the pitch after laying out the seeded forest.
+// Clear the pitch and UFO crash zone after laying out the seeded forest.
 for (const grove of Object.values(groves)) {
-  grove.trees = grove.trees.filter(([x, z]) => pitchEdge(x, z) > 4.4);
+  grove.trees = grove.trees.filter(([x, z]) => pitchEdge(x, z) > 4.4 && Math.hypot(x - UFO_CRASH.x, z - UFO_CRASH.z) > 11.5);
 }
 
 export const mapTrees = Object.values(groves).flatMap(({ trees, colors }) =>
@@ -108,7 +108,8 @@ export function addCoastalGroves(scene: THREE.Scene, time: { value: number }, ma
       !nearCoastalProp(x, z, size * 1.4) &&
       controlsBedDepth(x, z) <= -0.6 &&
       mudBogAt(x, z).mudMask <= 0.1 &&
-      Math.hypot(x - HERO_GARDEN.x, z - HERO_GARDEN.z) > 4.2
+      Math.hypot(x - HERO_GARDEN.x, z - HERO_GARDEN.z) > 4.2 &&
+      Math.hypot(x - UFO_CRASH.x, z - UFO_CRASH.z) > 10.5
     ) shrubs.push(transform.matrix.clone());
   }
   addCrowns(shrubs, ["#85743a", "#c2b54e"], "Coastal bushes");

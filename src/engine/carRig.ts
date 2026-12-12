@@ -1054,7 +1054,7 @@ function applyRallyDirtShader(
   uTireDirt: { value: number },
   uBodyDirt: { value: number }
 ): void {
-  mat.customProgramCacheKey = () => (isWheel ? "rally-dirt-wheel-v1" : "rally-dirt-body-v1");
+  mat.customProgramCacheKey = () => (isWheel ? "rally-dirt-wheel-v2" : "rally-dirt-body-v1");
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTireDirt = uTireDirt;
     shader.uniforms.uBodyDirt = uBodyDirt;
@@ -1063,13 +1063,14 @@ function applyRallyDirtShader(
       .replace(
         "#include <common>",
         `#include <common>
+        ${isWheel ? "attribute vec3 wheelDirtCoord;" : ""}
         varying vec3 vDirtLocalPos;
         varying vec3 vDirtLocalNorm;`
       )
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
-        vDirtLocalPos = position;
+        vDirtLocalPos = ${isWheel ? "wheelDirtCoord" : "position"};
         vDirtLocalNorm = normal;`
       );
 
@@ -1112,16 +1113,20 @@ function applyRallyDirtShader(
           isWheel
             ? `
         if (uTireDirt > 0.002) {
-          float rad = length(vDirtLocalPos.yz);
-          float treadMask = smoothstep(0.18, 0.29, rad);
-          float n1 = dirtNoise(vDirtLocalPos * 16.0);
-          float n2 = dirtNoise(vDirtLocalPos * 38.0);
-          float grain = n1 * 0.65 + n2 * 0.35;
-          float rimDust = smoothstep(0.06, 0.21, rad) * (0.35 + 0.45 * n1);
-          float raw = max(treadMask * (0.62 + 0.38 * grain), rimDust * 0.65);
-          vDirtAmt = clamp(raw * uTireDirt * 1.18, 0.0, 0.94);
-          vec3 wheelMudCol = mix(mudDark, sandLight, smoothstep(0.25, 0.85, grain));
-          diffuseColor.rgb = mix(diffuseColor.rgb, wheelMudCol, vDirtAmt);
+          // Wheel-local radius is one at the tread. Sample broad deposits that rotate with the rubber.
+          float radius = length(vDirtLocalPos.yz);
+          float shoulder = smoothstep(0.58, 0.92, radius);
+          float tread = smoothstep(0.87, 0.98, radius);
+          float buildup = dirtNoise(vDirtLocalPos * 2.7 + vec3(3.1, 0.8, 5.2));
+          float breakup = dirtNoise(vDirtLocalPos * 6.5);
+          float deposit = smoothstep(0.28, 0.72, buildup * 0.80 + breakup * 0.20);
+          float load = smoothstep(0.0, 1.0, uTireDirt);
+          vDirtAmt = load * (0.055 + shoulder * (0.12 + 0.53 * deposit) + tread * 0.12);
+
+          // Retain the molded detail from the original tire texture under the coating.
+          float relief = clamp(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * 4.0, 0.0, 1.0);
+          vec3 earth = mix(vec3(0.073, 0.042, 0.024), vec3(0.19, 0.117, 0.063), buildup);
+          diffuseColor.rgb = mix(diffuseColor.rgb, earth * (0.70 + 0.48 * relief), vDirtAmt);
         }
         `
             : `
@@ -1152,7 +1157,7 @@ function applyRallyDirtShader(
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.96, vDirtAmt);`
+        roughnessFactor = mix(roughnessFactor, ${isWheel ? "0.79" : "0.96"}, vDirtAmt);`
       )
       .replace(
         "#include <metalnessmap_fragment>",
@@ -1215,27 +1220,29 @@ export function setupCarRig(
   if (rigMode === "t100") {
     const patchedMats = new Set<THREE.Material>();
     for (const w of Object.values(wheels)) {
-      w?.spinPivot.traverse((obj) => {
-        const m = obj as THREE.Mesh;
-        if (!m.isMesh || !m.material) return;
-        const mats = Array.isArray(m.material) ? m.material : [m.material];
-        mats.forEach((mat) => {
-          if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial && !patchedMats.has(mat)) {
-            patchedMats.add(mat);
-            applyRallyDirtShader(mat as THREE.MeshStandardMaterial, true, uTireDirt, uBodyDirt);
-          }
-        });
-      });
-      w?.steerPivot.traverse((obj) => {
-        const m = obj as THREE.Mesh;
-        if (!m.isMesh || !m.material) return;
-        const mats = Array.isArray(m.material) ? m.material : [m.material];
-        mats.forEach((mat) => {
-          if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial && !patchedMats.has(mat)) {
-            patchedMats.add(mat);
-            applyRallyDirtShader(mat as THREE.MeshStandardMaterial, true, uTireDirt, uBodyDirt);
-          }
-        });
+      w.spinPivot.updateWorldMatrix(true, true);
+      const toAxle = w.spinPivot.matrixWorld.clone().invert();
+      const radiusScale = new THREE.Matrix4().makeScale(1 / w.radius, 1 / w.radius, 1 / w.radius);
+      const wheelFrame = radiusScale.multiply(toAxle);
+      const point = new THREE.Vector3();
+      w.spinPivot.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        // Imported and merged meshes can use different origins and scales. Bake the same
+        // normalized axle coordinates once for both, leaving their original geometry in place.
+        const transform = new THREE.Matrix4().multiplyMatrices(wheelFrame, obj.matrixWorld);
+        const positions = obj.geometry.getAttribute("position");
+        const coords = new THREE.Int16BufferAttribute(new Int16Array(positions.count * 3), 3, true);
+        for (let i = 0; i < positions.count; i++) {
+          point.fromBufferAttribute(positions, i).applyMatrix4(transform).clampScalar(-1, 1);
+          coords.setXYZ(i, point.x, point.y, point.z);
+        }
+        obj.geometry.setAttribute("wheelDirtCoord", coords);
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!(mat instanceof THREE.MeshStandardMaterial) || patchedMats.has(mat)) continue;
+          patchedMats.add(mat);
+          applyRallyDirtShader(mat, true, uTireDirt, uBodyDirt);
+        }
       });
     }
     bodyPivot.traverse((obj) => {

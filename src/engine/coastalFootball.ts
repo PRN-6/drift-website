@@ -96,7 +96,9 @@ function footballGeometry(radius: number) {
   return shell;
 }
 
-export function addFootballPitch(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
+export interface PitchScore { blue: number; red: number }
+
+export function addFootballPitch(scene: THREE.Scene, obstacles: ObstacleOBB[], onScore?: (score: PitchScore) => void) {
   const field = new THREE.Group();
   field.name = "Muddy football pitch";
   field.position.set(pitch.x, pitch.elevation, pitch.z);
@@ -109,10 +111,11 @@ export function addFootballPitch(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
   paint.receiveShadow = true;
   field.add(paint);
 
-  const posts = new THREE.MeshLambertMaterial({ color: "#e8dfcb" });
+  const bluePosts = new THREE.MeshLambertMaterial({ color: "#307bf2" });
+  const redPosts = new THREE.MeshLambertMaterial({ color: "#df4940" });
   const bar = new THREE.BoxGeometry();
   const meshFrame = (x: number, y: number, z: number, w: number, h: number, d: number) => {
-    const part = new THREE.Mesh(bar, posts);
+    const part = new THREE.Mesh(bar, z > 0 ? bluePosts : redPosts);
     part.position.set(x, y, z);
     part.scale.set(w, h, d);
     part.castShadow = true;
@@ -160,7 +163,7 @@ export function addFootballPitch(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
   signGroup.position.set(bx, 0, bz);
   signGroup.rotation.y = -0.34;
   field.add(signGroup);
-  obstacles.push({ x: pitch.x + bx, z: pitch.z + bz, hx: 1.65, hz: 0.25, heading: -0.34 });
+  obstacles.push({ x: pitch.x + bx, z: pitch.z + bz, hx: 1.92, hz: 0.25, heading: -0.34 });
   const wood = new THREE.MeshLambertMaterial({ color: 0x5c3e2c });
   const postGeo = new THREE.CylinderGeometry(0.11, 0.13, 1.5, 8);
   for (const px of [-1.05, 1.05]) {
@@ -171,46 +174,83 @@ export function addFootballPitch(scene: THREE.Scene, obstacles: ObstacleOBB[]) {
   }
   const boardCanvas = document.createElement("canvas");
   boardCanvas.width = 512;
-  boardCanvas.height = 144;
+  boardCanvas.height = 192;
   const bctx = boardCanvas.getContext("2d")!;
-  bctx.fillStyle = "#362722";
-  bctx.fillRect(0, 0, 512, 144);
-  bctx.strokeStyle = "#f4dfb8";
-  bctx.lineWidth = 6;
-  bctx.strokeRect(5, 5, 502, 134);
-  bctx.textAlign = "center";
-  bctx.fillStyle = "#ffdf9e";
-  bctx.font = "bold 46px sans-serif";
-  bctx.fillText("MUDDY PITCH", 256, 62);
-  bctx.fillStyle = "#fff5e0";
-  bctx.font = "bold 34px sans-serif";
-  bctx.fillText("ENTER TO RESET BALL", 256, 112);
   const boardTex = new THREE.CanvasTexture(boardCanvas);
   boardTex.colorSpace = THREE.SRGBColorSpace;
-  const backing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.9, 0.14), new THREE.MeshLambertMaterial({ color: 0x453129 }));
-  backing.position.set(0, 1.68, 0);
+  const score: PitchScore = { blue: 0, red: 0 };
+  function drawScore() {
+    bctx.fillStyle = "#192026";
+    bctx.fillRect(0, 0, 512, 192);
+    bctx.textAlign = "center";
+    for (const [x, label, value, color] of [
+      [0, "BLUE", score.blue, "#3268b5"], [256, "RED", score.red, "#b13a35"],
+    ] as const) {
+      bctx.fillStyle = color;
+      bctx.fillRect(x + 5, 5, 246, 142);
+      bctx.fillStyle = "#fff9ea";
+      bctx.font = "bold 28px sans-serif";
+      bctx.fillText(label, x + 128, 40);
+      bctx.font = "bold 96px monospace";
+      bctx.fillText(String(value), x + 128, 129, 225);
+    }
+    bctx.fillStyle = "#ede4cf";
+    bctx.font = "bold 23px sans-serif";
+    bctx.fillText("RESET BALL", 256, 178);
+    boardTex.needsUpdate = true;
+  }
+  drawScore();
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.43, 0.14), new THREE.MeshLambertMaterial({ color: 0x292f31 }));
+  backing.position.set(0, 1.83, 0);
   backing.rotation.x = -0.22;
   backing.castShadow = backing.receiveShadow = true;
   signGroup.add(backing);
-  const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(3.16, 0.86), new THREE.MeshBasicMaterial({ map: boardTex }));
+  const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(3.76, 1.40), new THREE.MeshBasicMaterial({ map: boardTex }));
   boardFace.position.set(0, 0, 0.075);
   backing.add(boardFace);
 
+  const previous = ball.position.clone();
+  let enteringEnd = 0;
+  function resetBall(resetBody: (box: PushFixture) => void) {
+    ball.quaternion.identity();
+    resetBody(ballFixture);
+    previous.copy(ball.position);
+    enteringEnd = 0;
+  }
   return {
-    anchor: new THREE.Vector3(pitch.x + bx, pitch.elevation + 3.05, pitch.z + bz),
+    checkGoal(resetBody: (box: PushFixture) => void) {
+      const current = ball.position;
+      if (previous.equals(current)) return;
+      const end = Math.sign(current.z);
+      const line = pitch.length / 2;
+      const before = end * previous.z, after = end * current.z;
+      if (before < line && after >= line) {
+        const t = (line - before) / (after - before);
+        const x = THREE.MathUtils.lerp(previous.x, current.x, t);
+        const y = THREE.MathUtils.lerp(previous.y, current.y, t);
+        enteringEnd = Math.abs(x) + radius <= 3 - 0.065 && y + radius <= 2.2 - 0.065 ? end : 0;
+      }
+      if (after < line) enteringEnd = 0;
+      if (enteringEnd === end && end !== 0 && after >= line + radius) {
+        score[end < 0 ? "blue" : "red"]++;
+        drawScore();
+        onScore?.({ ...score });
+        resetBall(resetBody);
+        return;
+      }
+      previous.copy(current);
+    },
+    anchor: new THREE.Vector3(pitch.x + bx, pitch.elevation + 4.25, pitch.z + bz),
     inRange(x: number, z: number) {
       return (
-        Math.hypot(x - pitch.x, z - pitch.z) <= 24 ||
+        (Math.abs(x - pitch.x) <= pitch.width / 2 + 3 && Math.abs(z - pitch.z) <= pitch.length / 2 + 4) ||
         Math.hypot(x - (pitch.x + bx), z - (pitch.z + bz)) <= 10
       );
     },
     hit(ray: THREE.Raycaster) {
       return ray.intersectObjects([ball, signGroup], true).length > 0;
     },
-    resetBall(resetBody: (box: PushFixture) => void) {
-      ball.quaternion.identity();
-      resetBody(ballFixture);
-    },
+    resetBall,
     dispose() { texture.dispose(); boardTex.dispose(); net.geometry.dispose(); net.material.dispose(); },
   };
 }

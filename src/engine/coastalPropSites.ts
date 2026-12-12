@@ -1,4 +1,4 @@
-import { FIREFLY_LANTERN, mapStand } from "./coastalLayout.ts";
+import { FIREFLY_LANTERN, mapStand, UFO_CRASH } from "./coastalLayout.ts";
 
 export type CoastalProp = { x: number; z: number; yaw: number };
 
@@ -37,6 +37,7 @@ for (const [x, z, yaw] of [
 const clearings = [
   { ...mapStand, radius: 1.85 },
   FIREFLY_LANTERN,
+  { ...UFO_CRASH, radius: 9.5 },
   ...benches.map(site => ({ ...site, radius: 1.48 })),
   ...lanterns.map(site => ({ ...site, radius: 1.08 })),
 ];

@@ -1,4 +1,4 @@
-import { moveInstances, pushable } from "./coastalPush.ts";
+import type { PlayerDriftPhysics } from "./carPhysics.ts";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { makeDeterministicRng } from "./folioCanopy.ts";
@@ -8,6 +8,8 @@ import type { ObstacleOBB } from "../types/arena.ts";
 export interface CoastalHeroGardenController {
   group: THREE.Group;
   statue: THREE.Group;
+  crush(car: PlayerDriftPhysics): boolean;
+  reset(): void;
   dispose: () => void;
 }
 
@@ -480,9 +482,6 @@ export function createCoastalHeroGarden(
       plant(start + j, x + r * Math.cos(angle), z + r * Math.sin(angle),
         rng() < 0.68 ? hue : Math.floor(rng() * bluePalette.length), height);
     }
-    const parts = [stemsInst, petalsInst, centersInst].map(mesh => moveInstances(mesh, start, bloomsPerClump));
-    obstacles.push(pushable({ x, z, heading: 0, hx: 0.25, hz: 0.25 }, height * 0.45, 0.1,
-      (dx, dy, dz) => parts.forEach(move => move(dx, dy, dz))));
   });
   stemsInst.instanceMatrix.needsUpdate = true;
   petalsInst.instanceMatrix.needsUpdate = true;
@@ -490,9 +489,48 @@ export function createCoastalHeroGarden(
   centersInst.instanceMatrix.needsUpdate = true;
   group.add(stemsInst, petalsInst, centersInst);
 
+  const layers = [stemsInst, petalsInst, centersInst];
+  const upright = layers.map(layer => layer.instanceMatrix.array.slice());
+  const flattened = new Uint8Array(flowerCount);
+  const roots = upright[0];
+
   return {
     group,
     statue: statueRoot,
+    crush(car) {
+      if (car.isAirborne || Math.abs(car.pos.x - HERO_GARDEN.x) > 16 || Math.abs(car.pos.z - HERO_GARDEN.z) > 20) return false;
+      const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+      let changed = false;
+      for (let i = 0; i < flowerCount; i++) {
+        if (flattened[i]) continue;
+        const k = i * 16, dx = roots[k + 12] - car.pos.x, dz = roots[k + 14] - car.pos.z;
+        if (Math.abs(dx * sin + dz * cos) > 2.15) continue;
+        const across = Math.abs(dx * cos - dz * sin);
+        if (Math.abs(across - 0.85) > 0.30 || car.pos.y > roots[k + 13] + 0.55) continue;
+        flattened[i] = 1;
+        changed = true;
+        for (const layer of layers) {
+          const m = layer.instanceMatrix.array;
+          if (layer !== stemsInst) {
+            for (const j of [0, 2, 8, 10]) m[k + j] *= 0.62;
+          }
+          // Compress the entire plant about its root, including the blossom and pollen center.
+          for (const j of [1, 5, 9]) m[k + j] *= 0.12;
+          const base = roots[k + 13];
+          m[k + 13] = base + 0.035 + (m[k + 13] - base) * 0.12;
+        }
+      }
+      if (changed) layers.forEach(layer => { layer.instanceMatrix.needsUpdate = true; });
+      return changed;
+    },
+    reset() {
+      if (!flattened.includes(1)) return;
+      flattened.fill(0);
+      layers.forEach((layer, i) => {
+        layer.instanceMatrix.array.set(upright[i]);
+        layer.instanceMatrix.needsUpdate = true;
+      });
+    },
     dispose() {
       scene.remove(group);
       stemsInst.dispose();

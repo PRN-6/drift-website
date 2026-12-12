@@ -88,14 +88,13 @@ test("hard hits move loose props without destroying them and reset restores thei
   props.dispose();
 });
 
-test("rocks and boulder statue stay fixed while surrounding flowers remain pushable", () => {
+test("rocks and statue stay fixed while tires flatten flowers in place", () => {
   const scene = new Scene(), obstacles = [];
   const hero = createCoastalHeroGarden(scene, obstacles, { value: 0 });
   const statue = obstacles.find((o) => !o.body);
-  const flower = obstacles.find((o) => Boolean(o.body) && statue && Math.hypot(o.x - statue.x, o.z - statue.z) > 3.2);
-  assert.ok(statue && flower);
+  assert.ok(statue);
+  assert.equal(obstacles.length, 1);
   const statueStart = { x: statue.x, z: statue.z };
-  const flowerStartZ = flower.z;
   const collisions = createCoastalCollisions(obstacles);
 
   const statueHitCar = approach(statue, 24);
@@ -106,12 +105,23 @@ test("rocks and boulder statue stay fixed while surrounding flowers remain pusha
   const statueObj = scene.getObjectByName("FantasyHeroStatue");
   assert.equal(statueObj.position.z, statueStart.z);
 
-  // The approach to the statue can brush flowers before the direct flower hit.
-  collisions.reset();
-  const flowerRes = collisions.step(1 / 60, approach(flower, 12));
-  assert.ok(flowerRes.impact > 0 && flower.z > flowerStartZ);
-  collisions.reset();
-  assert.equal(flower.z, flowerStartZ);
+  const petals = scene.getObjectByName("Controls garden blue blossoms");
+  const before = petals.instanceMatrix.array.slice();
+  const car = new PlayerDriftPhysics();
+  car.heading = 0;
+  car.pos.set(before[12] - 0.85, groundHeight(before[12], before[14]), before[14]);
+  car.isAirborne = true;
+  assert.equal(hero.crush(car), false);
+  car.isAirborne = false;
+  assert.equal(hero.crush(car), true);
+  assert.ok(petals.instanceMatrix.array[13] < before[13]);
+  for (let k = 0; k < before.length; k += 16) {
+    assert.equal(petals.instanceMatrix.array[k + 12], before[k + 12]);
+    assert.equal(petals.instanceMatrix.array[k + 14], before[k + 14]);
+  }
+  assert.equal(hero.crush(car), false);
+  hero.reset();
+  assert.deepEqual(petals.instanceMatrix.array, before);
 
   // Verify rocks from coastal details remain fixed static obstacles (zero push displacement)
   const detailObstacles = [];

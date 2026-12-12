@@ -4,7 +4,7 @@ import { makeDeterministicRng } from "./folioCanopy.ts";
 import { nearCoastalProp } from "./coastalPropSites.ts";
 import { rallyAt, rallyFeatureAt } from "./coastalRally.ts";
 
-import { bankDistance, coast, COASTAL_MUD_BOGS, controlsBedDepth, groundHeight, meadow, mudBogAt, pitchMud, trailDistance } from "./coastalLayout.ts";
+import { bankDistance, coast, COASTAL_MUD_BOGS, controlsBedDepth, groundHeight, meadow, mudBogAt, pitchMud, trailDistance, ufoCrashSample } from "./coastalLayout.ts";
 
 const smooth = THREE.MathUtils.smoothstep;
 export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
@@ -90,6 +90,7 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
   const mud = new THREE.Color("#4e331f"), deepMud = new THREE.Color("#26170c");
   const moss = new THREE.Color("#ad9d49"), color = new THREE.Color();
   const gardenGreen = new THREE.Color("#567e5b");
+  const ufoSoot = new THREE.Color("#312622"), ufoChar = new THREE.Color("#734f36");
 
   // World-space vertices share exact samples along tile seams. Each tile can be culled independently.
   for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++) {
@@ -107,10 +108,11 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
       const feat = rallyFeatureAt(x, z);
       const bank = bankDistance(x, z), trail = trailDistance(x, z, stage);
       const bog = mudBogAt(x, z);
+      const ufo = ufoCrashSample(x, z);
       const vegetation = meadow(x, z, bank, trail);
-      const y = groundHeight(x, z, bank, vegetation, stage, feat);
+      const y = groundHeight(x, z, bank, vegetation, stage, feat, trail);
       const dryLand = smooth(bank, 0.05, 1.75);
-      fords[i] = 1 - smooth(stage.edge, -0.4, 0.9);
+      fords[i] = 1 - smooth(trail, -0.4, 0.9);
       stages[i * 3] = stage.offset;
       stages[i * 3 + 1] = fords[i] * dryLand;
       const fieldMud = pitchMud(x, z);
@@ -123,6 +125,9 @@ export function addCoastalTerrain(scene: THREE.Scene, time: { value: number }) {
       const bed = controlsBedDepth(x, z);
       if (bed > -0.35) color.lerp(gardenGreen, smooth(bed, -0.35, 0.55));
       if (fieldMud > 0) color.lerp(mud, fieldMud);
+      if (ufo.scorch > 0) {
+        color.lerp(ufoChar, Math.min(1, ufo.scorch * 1.15)).lerp(ufoSoot, Math.max(0, ufo.scorch - 0.32) * 1.35);
+      }
       const rutRipple = 0.86 + 0.14 * Math.sin(x * 3.1 + z * 2.4);
       if (bog.mudMask > 0) {
         color.lerp(mud, bog.mudMask * 0.93 * rutRipple).lerp(deepMud, bog.wetZone * 0.62);

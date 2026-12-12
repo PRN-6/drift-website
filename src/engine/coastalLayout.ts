@@ -47,6 +47,34 @@ export const FOOTBALL_PITCH = { x: -118, z: -55, width: 28, length: 44, elevatio
 export const FIREFLY_LANTERN = { x: -23, z: 30, radius: 5, reach: 8 } as const;
 export const REEF_KEYS = { x: -96, z: 76, halfWidth: 11.5, halfDepth: 5 } as const;
 export const PAPER_AIRFIELD = { x: 80, z: 77, radius: 6 } as const;
+export const UFO_CRASH = { x: 131, z: 91, radius: 7.6 } as const;
+
+export interface UfoCrashSample {
+  heightDelta: number;
+  scorch: number;
+  clearMask: number;
+}
+
+const outsideCrash: Readonly<UfoCrashSample> = { heightDelta: 0, scorch: 0, clearMask: 0 };
+
+export function ufoCrashSample(x: number, z: number): UfoCrashSample {
+  if (Math.abs(x - 127) > 15 || Math.abs(z - 88) > 14) {
+    return outsideCrash;
+  }
+  const r = Math.hypot(x - UFO_CRASH.x, z - UFO_CRASH.z);
+  const craterBowl = 1 - smooth(r, 1.8, 4.8);
+  const rimTerm = (r - 5.2) / 1.45;
+  const craterRim = Math.exp(-(rimTerm * rimTerm));
+  // Smooth, broad entry skid feeding into the scorched impact bowl (wide enough to avoid triangle stair-stepping)
+  const skidDist = segDist(x, z, 124.2, 85.8, 130.6, 90.6);
+  const skidTrench = 1 - smooth(skidDist, 1.4, 3.6);
+  const bermTerm = (skidDist - 3.6) / 1.35;
+  const skidBerm = Math.exp(-(bermTerm * bermTerm)) * (1 - smooth(r, 4.6, 6.4));
+  const heightDelta = -0.56 * craterBowl + 0.22 * craterRim - 0.11 * skidTrench * (1 - craterBowl * 0.7) + 0.05 * skidBerm;
+  const scorch = Math.max(1 - smooth(r, 2.2, 6.2), (1 - smooth(skidDist, 1.8, 4.8)) * 0.42);
+  const clearMask = Math.max(1 - smooth(r, 5.2, 8.6), 1 - smooth(skidDist, 1.8, 3.4));
+  return { heightDelta, scorch, clearMask };
+}
 
 export function playAreaEdge(x: number, z: number) {
   const keys = Math.max(Math.abs(x - REEF_KEYS.x) - REEF_KEYS.halfWidth, Math.abs(z - REEF_KEYS.z) - REEF_KEYS.halfDepth);
@@ -114,12 +142,28 @@ function socialPlazaDistance(x: number, z: number) {
 }
 
 export function trailDistance(x: number, z: number, stage = rallyAt(x, z)) {
-  const spur = Math.abs(x - 1.3 - 2.7 * Math.sin(z * 0.24)) - 1.85;
-  const headlands = Math.max(Math.abs(Math.abs(x) - 103 - 5 * Math.sin(z * 0.09)) - 2.45,
+  const spurSlope = 2.7 * 0.24 * Math.cos(z * 0.24);
+  const spur = Math.abs(x - 1.3 - 2.7 * Math.sin(z * 0.24)) / Math.hypot(1, spurSlope) - 2.15;
+  // Detour the northwest headland trail east past the football stadium & scoreboard without cutting its touchline
+  const pitchBypass = x < 0 && z < -15 ? -12 * (1 - smooth(Math.abs(z + 55), 14, 28)) : 0;
+  const headlands = Math.max(Math.abs(Math.abs(x) - (103 + pitchBypass + 5 * Math.sin(z * 0.09))) - 2.45,
     Math.min(z + (x > 0 ? 5 : 15), 48 - z));
   const loop = roundedBox(x + 3 * Math.sin(z * 0.059), z + 4 * Math.sin(x * 0.047), 137, 86, 29);
   const lanternClearing = Math.hypot(x - FIREFLY_LANTERN.x, z - FIREFLY_LANTERN.z) - FIREFLY_LANTERN.radius;
-  const plaza = Math.min(socialPlazaDistance(x, z), portfolioDistance(x, z), lanternClearing, playAreaEdge(x, z));
+  const fireflyLane = segDist(x, z, FIREFLY_LANTERN.x, FIREFLY_LANTERN.z + 3.0, -20.5, 40.5) - 2.35;
+  const airfieldLane = segDist(x, z, 77.5, PAPER_AIRFIELD.z + 4.5, 77.5, 89.0) - 2.35;
+  const pitchLane = segDist(x, z, -104.5, -40.5, -95.0, -40.5) - 2.35;
+  const ufoLane = segDist(x, z, 121.5, 86.8, 125.8, 87.6) - 2.15;
+  const plaza = Math.min(
+    socialPlazaDistance(x, z),
+    portfolioDistance(x, z),
+    lanternClearing,
+    fireflyLane,
+    airfieldLane,
+    pitchLane,
+    ufoLane,
+    playAreaEdge(x, z),
+  );
   return Math.min(stage.edge, Math.abs(loop) - 3.4, Math.max(loop, Math.min(spur, headlands, plaza)));
 }
 
@@ -217,7 +261,8 @@ export function meadow(x: number, z: number, bank = bankDistance(x, z), trail = 
   const edge = 0.45 * Math.sin(x * 1.2 + z * 0.8) + 0.27 * Math.cos(z * 1.8 - x);
   const mud = mudBogAt(x, z);
   const feat = rallyFeatureAt(x, z);
-  return smooth(bank + edge, 0.9, 2.9) * smooth(trail + edge, 0.25, 2.1) * (1 - Math.max(mud.mudMask, feat.mud, pitchMud(x, z)));
+  const ufo = ufoCrashSample(x, z);
+  return smooth(bank + edge, 0.9, 2.9) * smooth(trail + edge, 0.25, 2.1) * (1 - Math.max(mud.mudMask, feat.mud, pitchMud(x, z), ufo.clearMask));
 }
 
 export function groundHeight(
@@ -226,14 +271,17 @@ export function groundHeight(
   bank = bankDistance(x, z),
   grass = meadow(x, z, bank),
   stage = rallyAt(x, z),
-  feat: RallyFeatureSample = rallyFeatureAt(x, z)
+  feat: RallyFeatureSample = rallyFeatureAt(x, z),
+  trail = trailDistance(x, z, stage)
 ) {
   let baseH = rawGroundHeight(x, z, bank, grass);
   const playEdge = playAreaEdge(x, z);
   if (playEdge < 4.5) baseH = MathUtils.lerp(x < 0 ? 1.65 : 2.55, baseH, smooth(playEdge, 0.6, 4.5));
   baseH = MathUtils.lerp(FOOTBALL_PITCH.elevation, baseH, smooth(pitchEdge(x, z), 2.4, 6.5));
-  // Gravel fords lift just the road bed, leaving deeper channels on either side.
-  if (bank < 0) return MathUtils.lerp(baseH, Math.max(baseH, -0.24), 1 - smooth(stage.edge, 0, 3));
+  const ufo = ufoCrashSample(x, z);
+  baseH += ufo.heightDelta;
+  // Gravel fords lift just the road bed across rivers & inlet, leaving deeper channels on either side.
+  if (bank < 0) return MathUtils.lerp(baseH, Math.max(baseH, -0.24), 1 - smooth(trail, 0, 3));
   const rut = 1 - smooth(Math.abs(Math.abs(stage.offset) - 0.86), 0.1, 0.54);
   const trackMud = Math.max(stage.mud, feat.mud);
   baseH -= trackMud * smooth(bank, 0, 1.5) * (0.035 + rut * 0.065);

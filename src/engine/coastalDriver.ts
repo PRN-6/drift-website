@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { CarRig, CarTelemetry, InputState } from "../types/arena.ts";
 import { PlayerDriftPhysics } from "./carPhysics.ts";
-import { createStudioEnvironment } from "./createStudioEnvironment.ts";
 import { setupCarRig } from "./carRig.ts";
 import { bankDistance, coast, groundHeight, meadow, mudBogAt, pitchMud, trailDistance } from "./coastalLayout.ts";
 import { SkidMarkSystem } from "./skidMarks.ts";
@@ -19,7 +18,7 @@ function surfaceElevation(x: number, z: number): number {
   return Math.max(-0.92, -0.78 - (-0.78 - h) * 0.14);
 }
 
-function releaseCarModel(root: THREE.Object3D) {
+function releaseCarModel(root: THREE.Object3D, sharedEnvironment?: THREE.Texture) {
   const textures = new Set<THREE.Texture>();
   const materials = new Set<THREE.Material>();
   const geometries = new Set<THREE.BufferGeometry>();
@@ -28,7 +27,7 @@ function releaseCarModel(root: THREE.Object3D) {
     geometries.add(mesh.geometry);
     for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
       materials.add(material);
-      for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value);
+      for (const value of Object.values(material)) if (value instanceof THREE.Texture && value !== sharedEnvironment) textures.add(value);
     }
   });
   for (const texture of textures) texture.dispose();
@@ -58,6 +57,7 @@ export function createCoastalDriver(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
   dynamicProps: CoastalDynamicProps,
+  reflections: THREE.Texture,
   manager?: THREE.LoadingManager
 ) {
   const car = new PlayerDriftPhysics();
@@ -192,7 +192,6 @@ export function createCoastalDriver(
       { unitScale: 0.90, materialMode: "showroom", rigMode: "t100", yPad: 0.0 },
       renderer.capabilities.getMaxAnisotropy()
     );
-    const reflections = createStudioEnvironment(renderer);
     rig.root.traverse(mesh => {
       if (!(mesh instanceof THREE.Mesh)) return;
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
@@ -579,10 +578,10 @@ export function createCoastalDriver(
     setVisible(next: boolean) { visible = next; if (rig) rig.root.visible = next; },
     dispose() {
       disposed = true;
-      if (rig) { scene.remove(rig.root); releaseCarModel(rig.root); }
-      smoke.atlas.dispose();
-      waterSplash.atlas.dispose();
-      mudSplash.atlas.dispose();
+      if (rig) { scene.remove(rig.root); releaseCarModel(rig.root, reflections); }
+      smoke.dispose();
+      waterSplash.dispose();
+      mudSplash.dispose();
       mudChunks.dispose();
     }
   };

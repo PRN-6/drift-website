@@ -21,6 +21,7 @@ export function App() {
   const diveTimers = useRef<number[]>([]);
   const [view, setView] = useState<IslandView | null>(null);
   const [nearby, setNearby] = useState<NearbyLocation | null>(null);
+  const [score, setScore] = useState({ blue: 0, red: 0 });
   const [firefliesReleased, setFirefliesReleased] = useState(0);
   const [exhibitHud, setExhibitHud] = useState<{ item: WorkshopExhibit; index: number; total: number }>(() => ({
     item: WORKSHOP_EXHIBITS[0],
@@ -83,6 +84,7 @@ export function App() {
       try {
         const coast = startCoastalWorld(element, setActiveKeys, setActiveSocial, setNearby, setView, areaPrompt, {
           waitForIntro: true,
+          onPitchScore: setScore,
           onFireflyRelease: setFirefliesReleased,
           onExhibitChange(item, index, total) {
             setExhibitHud({ item, index, total });
@@ -192,6 +194,12 @@ export function App() {
       <canvas ref={canvas} tabIndex={0} aria-label="Coastal drive. Use WASD or arrow keys to drive, Space to drift and R to respawn. M opens the island map. E opens a nearby area. N toggles sound. Scroll or pinch to zoom." />
       <div className="coast-edge-blur" aria-hidden="true" />
       {status === "ready" && entered && <>
+        {!view && nearby === "football" && (
+          <output className="pitch-score" aria-label="Football score" aria-live="polite" aria-atomic="true">
+            <span className="pitch-blue">Blue <b>{score.blue}</b></span>
+            <span className="pitch-red"><b>{score.red}</b> Red</span>
+          </output>
+        )}
         {isShowcaseView && (
           <>
             <button type="button" className="project-exit" title="Return to driving (Esc)" aria-label={view === "work" ? "Leave Work" : "Leave Projects"} onClick={() => { coastalAudio.playClick(); setView(null); }}>×</button>

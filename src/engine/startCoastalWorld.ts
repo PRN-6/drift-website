@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { MapControls } from "three/examples/jsm/controls/MapControls.js";
 import { addCoastalTerrain } from "./coastalTerrain.ts";
-import { addFootballPitch } from "./coastalFootball.ts";
+import { addFootballPitch, type PitchScore } from "./coastalFootball.ts";
 import { createFireflyLantern } from "./coastalFireflies.ts";
 import { createPaperAirfield, createReefKeys } from "./coastalPlaygrounds.ts";
 import { createCoastalCollisions } from "./coastalPush.ts";
@@ -11,6 +11,8 @@ import { createCoastalNameLetters } from "./coastalNameLetters.ts";
 import { createCoastalSocialsPlaza, type CoastalSocialActive } from "./coastalSocialsPlaza.ts";
 import { createCoastalHeroGarden } from "./coastalHeroGarden.ts";
 import { createCoastalAreaProps } from "./coastalAreaProps.ts";
+import { createStudioEnvironment } from "./createStudioEnvironment.ts";
+import { createUfoCrashSite } from "./coastalUfoCrash.ts";
 import { createCoastalDriver } from "./coastalDriver.ts";
 import { createPortfolioAreas } from "./coastalAreas.ts";
 import { coastalAudio } from "./coastalAudio.ts";
@@ -37,6 +39,7 @@ export function startCoastalWorld(
   options?: {
     waitForIntro?: boolean;
     onProgress?: (done: number, total: number) => void;
+    onPitchScore?: (score: PitchScore) => void;
     onFireflyRelease?: (count: number) => void;
     onExhibitChange?: (item: WorkshopExhibit, index: number, total: number) => void;
   }
@@ -85,7 +88,7 @@ export function startCoastalWorld(
   });
   const terrainField = addCoastalTerrain(scene, time);
   const groves = addCoastalGroves(scene, time, manager);
-  const pitch = addFootballPitch(scene, groves.obstacles);
+  const pitch = addFootballPitch(scene, groves.obstacles, options?.onPitchScore);
   const lantern = createFireflyLantern(scene, groves.obstacles);
   const airfield = createPaperAirfield(scene, groves.obstacles);
   const reefKeys = createReefKeys(scene, groves.obstacles, hz => coastalAudio.playReefNote(hz));
@@ -95,6 +98,8 @@ export function startCoastalWorld(
   const socialsPlaza = createCoastalSocialsPlaza(scene, groves.obstacles, manager);
   const heroGarden = createCoastalHeroGarden(scene, groves.obstacles, time);
   const areaProps = createCoastalAreaProps(scene);
+  const vehicleReflections = createStudioEnvironment(renderer);
+  const ufoCrash = createUfoCrashSite(scene, groves.obstacles, vehicleReflections, manager);
   const areas = createPortfolioAreas(scene, groves.obstacles, manager, [{ object: heroGarden.statue, id: "controls" }]);
   const { workshop, workBay } = areas;
   let activeBay = workshop;
@@ -171,16 +176,19 @@ export function startCoastalWorld(
       const benchStep = groves.stepDynamic(dt, car);
       const letterStep = nameLetters.step(dt, car);
       const areaStep = areaProps.step(dt, car);
+      const ufoStep = ufoCrash.step(dt, car);
       const contact = collisions.step(dt, car);
-      if (contact.moved || benchStep.moved || letterStep.dirtyShadows || areaStep.dirtyShadows) dynamicMoved = true;
-      const propHit = Math.max(contact.propImpact, benchStep.impact, letterStep.impact, areaStep.impact);
+      pitch.checkGoal(collisions.resetOne);
+      if (heroGarden.crush(car)) dynamicMoved = true;
+      if (contact.moved || benchStep.moved || letterStep.dirtyShadows || areaStep.dirtyShadows || ufoStep.dirtyShadows) dynamicMoved = true;
+      const propHit = Math.max(contact.propImpact, benchStep.impact, letterStep.impact, areaStep.impact, ufoStep.impact);
       const heavyHit = contact.heavyImpact * 0.14;
       if (heavyHit > 0.16 && heavyHit >= propHit) {
         coastalAudio.playCollision(heavyHit, "heavy");
       } else if (propHit > 0.14) {
         coastalAudio.playCollision(propHit, "prop");
       }
-      return Math.max(contact.impact, benchStep.impact, letterStep.impact, areaStep.impact);
+      return Math.max(contact.impact, benchStep.impact, letterStep.impact, areaStep.impact, ufoStep.impact);
     },
     onCollision(strength, heavy) {
       coastalAudio.playCollision(strength, heavy ? "heavy" : "prop");
@@ -192,12 +200,14 @@ export function startCoastalWorld(
       groves.resetDynamic();
       nameLetters.reset();
       areaProps.reset();
+      ufoCrash.reset();
       collisions.reset();
+      heroGarden.reset();
       dynamicMoved = false;
       dynamicWasActive = false;
       renderer.shadowMap.needsUpdate = true;
     },
-  }, manager);
+  }, vehicleReflections, manager);
   let camShake = 0;
   let camGroundY = groundHeight(driver.position.x, driver.position.z);
   const target = new THREE.Vector3();
@@ -541,6 +551,7 @@ export function startCoastalWorld(
     dynamicMoved = false;
     lantern.update(dt, camera, motion.matches);
     airfield.update(dt, motion.matches);
+    ufoCrash.update(dt, motion.matches, camera);
     reefKeys.update(dt, driver.position.x, driver.position.z, audio.airborne);
     const location = nearbyAttraction() ?? portfolioSites.find(site =>
       Math.hypot(driver.position.x - site.x, driver.position.z - site.z) <= 10
@@ -632,6 +643,8 @@ export function startCoastalWorld(
       socialsPlaza.dispose();
       heroGarden.dispose();
       areaProps.dispose();
+      ufoCrash.dispose();
+      vehicleReflections.dispose();
       areas.dispose();
       groves.dispose();
       pitch.dispose();

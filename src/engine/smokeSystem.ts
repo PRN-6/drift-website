@@ -90,6 +90,9 @@ function createTurbulentSmokeAtlas(): THREE.DataTexture {
   return tex;
 }
 
+let sharedAtlas: THREE.DataTexture | undefined;
+let atlasUsers = 0;
+
 interface SmokeParticle {
   active: boolean;
   pos: THREE.Vector3;
@@ -111,6 +114,7 @@ interface SmokeParticle {
 }
 
 export interface DriftSmokeOptions {
+  plume?: boolean;
   groundHeight?: (x: number, z: number) => number;
   sunColor?: number;
   shadowColor?: number;
@@ -134,6 +138,7 @@ export class DriftSmokeSystem {
   private readonly lifeAttr: THREE.InstancedBufferAttribute;
   private readonly pool: SmokeParticle[];
   private activeCount = 0;
+  private disposed = false;
   private overwriteCursor = 0;
   private _emitAccum = 0;
   private _time = 0;
@@ -144,7 +149,8 @@ export class DriftSmokeSystem {
   constructor(scene: THREE.Scene, maxParticles = 240, options: DriftSmokeOptions = {}) {
     this.maxParticles = maxParticles;
     this.options = options;
-    this.atlas = createTurbulentSmokeAtlas();
+    this.atlas = sharedAtlas ??= createTurbulentSmokeAtlas();
+    atlasUsers++;
 
     const baseGeo = new THREE.PlaneGeometry(1, 1);
     const geo = new THREE.InstancedBufferGeometry();
@@ -320,6 +326,34 @@ export class DriftSmokeSystem {
     this.geometry.instanceCount = 0;
   }
 
+  emitPlume(
+    wx: number,
+    wy: number,
+    wz: number,
+    vx = 0,
+    vy = 1.15,
+    vz = 0,
+    life = 3.8,
+    startScale = 0.55,
+    endScale = 3.4,
+    peakOpacity = 0.42,
+    curlAmp = 0.85
+  ): void {
+    this._spawnPuff(wx, wy, wz, vx, vy, vz, life, startScale, endScale, peakOpacity, 0, 0.65, curlAmp);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.mesh.parent?.remove(this.mesh);
+    this.geometry.dispose();
+    this.material.dispose();
+    if (--atlasUsers === 0) {
+      this.atlas.dispose();
+      sharedAtlas = undefined;
+    }
+  }
+
   private _spawnPuff(
     px: number,
     py: number,
@@ -479,8 +513,8 @@ export class DriftSmokeSystem {
       return;
     }
 
-    const drag = Math.exp(-2.8 * dt);
-    const riseDrag = Math.exp(-1.95 * dt);
+    const drag = Math.exp((this.options.plume ? -0.22 : -2.8) * dt);
+    const riseDrag = Math.exp((this.options.plume ? -0.15 : -1.95) * dt);
     for (let i = 0; i < this.activeCount; i++) {
       const p = this.pool[i];
       p.age += dt;
@@ -528,6 +562,13 @@ export class DriftSmokeSystem {
 
     this.geometry.instanceCount = this.activeCount;
     if (this.activeCount > 0) {
+      // Hidden or culled renderers may skip an upload. Replace any pending range.
+      this.posAttr.clearUpdateRanges();
+      this.sraAttr.clearUpdateRanges();
+      this.lifeAttr.clearUpdateRanges();
+      this.posAttr.addUpdateRange(0, this.activeCount * 3);
+      this.sraAttr.addUpdateRange(0, this.activeCount * 4);
+      this.lifeAttr.addUpdateRange(0, this.activeCount * 4);
       this.posAttr.needsUpdate = true;
       this.sraAttr.needsUpdate = true;
       this.lifeAttr.needsUpdate = true;
