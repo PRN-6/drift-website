@@ -144,7 +144,7 @@ node --experimental-strip-types --test tests/coastalAudio.test.mjs tests/coastal
 
 ## Credits & Inspiration
 
-- Inspired by creative 3D web experiences such as Bruno Simon's Folio (`folio-2025`), rebuilt around an original off-road coastal rally layout, custom `#06` rally truck livery, physics systems, and interactive portfolio booths.
+- Based on creative 3D web experiences such as Bruno Simon's Folio (`folio-2025`), rebuilt around an original off-road coastal rally layout, custom `#06` rally truck livery, physics systems, and interactive portfolio booths.
 
 ---
 
